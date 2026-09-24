@@ -23,6 +23,12 @@ public final class WiFiLink: NSObject, URLSessionDelegate, @unchecked Sendable {
         self.task = task
         task.resume()
         // The handshake runs lazily; a ping forces it and surfaces pin failures here.
+        try await ping()
+    }
+
+    /// Round-trips a WebSocket ping. Also serves as keep-alive, since idle sockets get dropped.
+    public func ping() async throws {
+        guard let task else { throw URLError(.notConnectedToInternet) }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             task.sendPing { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }

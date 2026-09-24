@@ -1,0 +1,46 @@
+import CryptoKit
+import Foundation
+import Testing
+import WatchClawKit
+@testable import HostCore
+
+/// Manual end-to-end run against the watch app in the Simulator. Skipped unless enabled:
+///
+///   WATCHCLAW_E2E=/tmp/watchclaw-pair.txt swift test --filter SimulatorE2E
+///   # then launch the watch app with the link written to that file:
+///   xcrun simctl launch <watch> com.alannguyen.watchclaw.watch -pairURL "$(cat /tmp/watchclaw-pair.txt)"
+///   # and tap "Deploy" on the watch within two minutes.
+///
+/// The test plays the Mac host: it approves the pairing itself and waits for the answer.
+@MainActor
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["WATCHCLAW_E2E"] != nil))
+struct SimulatorE2ETests {
+    @Test func watchPairsReceivesPromptAndAnswers() async throws {
+        let linkFile = try #require(ProcessInfo.processInfo.environment["WATCHCLAW_E2E"])
+        let identity = Identity(privateKey: P256.Signing.PrivateKey())
+        let hub = PromptHub()
+        let registry = DeviceRegistry(fileURL: FileManager.default.temporaryDirectory
+            .appending(path: "wc-e2e-\(UUID().uuidString)/devices.json"))
+        let pairing = Pairing(identity: identity, port: WiFiTransport.defaultPort)
+        let transport = WiFiTransport(identity: identity, hub: hub, registry: registry, pairing: pairing)
+        try await transport.start()
+        defer { transport.stop() }
+
+        try pairing.begin().url.absoluteString.write(toFile: linkFile, atomically: true, encoding: .utf8)
+        print("E2E: pairing link written to \(linkFile)")
+
+        #expect(await eventually({ pairing.awaitingApproval != nil }, timeout: .seconds(120)))
+        print("E2E: approving \(pairing.awaitingApproval ?? "?")")
+        pairing.decide(true)
+        #expect(await eventually({ !registry.devices.isEmpty }, timeout: .seconds(10)))
+
+        let prompt = try AskRequest(title: "Deploy to prod?", body: "From the E2E test",
+                                    options: ["Deploy", "Cancel"], timeout: 120).prompt(source: "e2e")
+        print("E2E: prompt posted; answer it on the watch")
+        let outcome = await hub.post(prompt)
+        print("E2E: outcome \(outcome)")
+        #expect(outcome == .answered(Option(id: "1", label: "Deploy")))
+        // Stay up briefly so the promptClosed broadcast reaches the watch before we stop.
+        try await Task.sleep(for: .seconds(3))
+    }
+}

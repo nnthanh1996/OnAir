@@ -1,0 +1,35 @@
+# Generate the Xcode project with:  cd Apps && xcodegen
+name: watchClaw
+options:
+  bundleIdPrefix: com.alannguyen.watchclaw
+  deploymentTarget:
+    watchOS: "26.0"
+packages:
+  WatchClawKit:
+    path: ../Shared/WatchClawKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  WatchClaw:
+    type: application
+    platform: watchOS
+    sources: [Watch]
+    dependencies:
+      - package: WatchClawKit
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleDisplayName: watchClaw
+        WKApplication: true
+        # Standalone until the iPhone pairing app arrives (step 6).
+        WKWatchOnly: true
+        NSLocalNetworkUsageDescription: watchClaw connects to your Mac on the local network.
+        NSAppTransportSecurity:
+          # The Mac is reached by its .local name; trust comes from pinning its key, not a CA.
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alannguyen.watchclaw.watch

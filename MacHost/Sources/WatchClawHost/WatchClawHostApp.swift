@@ -135,6 +135,13 @@ struct PairingSection: View {
                     Text("Scan with watchClaw on iPhone · \(Text(offer.expiresAt, style: .timer).monospacedDigit())")
                         .font(.caption)
                     Spacer()
+                    #if DEBUG
+                    // For pairing a Simulator watch, which can't scan the QR code.
+                    Button("Copy link") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(offer.url.absoluteString, forType: .string)
+                    }
+                    #endif
                     Button("Cancel") { pairing.end() }
                 }
             }
