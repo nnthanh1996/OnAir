@@ -54,6 +54,17 @@ public struct Frame: Codable, Sendable {
         return envelope
     }
 
+    /// Opens a `register` frame, whose signer isn't known yet: it must be signed by the very
+    /// key it registers (proof of possession). Returns that key alongside the envelope.
+    public func openRegistration() throws -> (Envelope, P256.Signing.PublicKey) {
+        guard let unverified = try? Coding.decoder.decode(Envelope.self, from: payload),
+              case .register(let publicKey, _, _, _) = unverified.message,
+              let key = try? P256.Signing.PublicKey(x963Representation: publicKey),
+              key.keyId == keyId
+        else { throw Failure.malformed }
+        return (try open { $0 == key.keyId ? key : nil }, key)
+    }
+
     public func encoded() throws -> Data { try Coding.encoder.encode(self) }
     public static func decode(_ data: Data) throws -> Frame { try Coding.decoder.decode(Frame.self, from: data) }
 

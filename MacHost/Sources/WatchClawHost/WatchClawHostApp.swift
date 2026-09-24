@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage.CIFilterBuiltins
 import HostCore
 import SwiftUI
 import WatchClawKit
@@ -6,15 +7,34 @@ import WatchClawKit
 @MainActor @Observable
 final class Host {
     let hub = PromptHub()
-    var serverError: String?
-    @ObservationIgnored private let server: LocalSocketServer
+    let registry = DeviceRegistry()
+    private(set) var pairing: Pairing?
+    var errors: [String] = []
+    @ObservationIgnored private let localSocket: LocalSocketServer
+    @ObservationIgnored private var transport: WiFiTransport?
 
     init() {
         NSApplication.shared.setActivationPolicy(.accessory) // menu bar only, no Dock icon
-        server = LocalSocketServer(hub: hub)
-        Task { [server] in
-            do { try await server.start() } catch { serverError = "Local socket failed: \(error)" }
+        localSocket = LocalSocketServer(hub: hub)
+        Task { [localSocket] in
+            do { try await localSocket.start() } catch { errors.append("Local socket failed: \(error)") }
         }
+        do {
+            let identity = try Identity.loadOrCreate()
+            let pairing = Pairing(identity: identity, port: WiFiTransport.defaultPort)
+            let transport = WiFiTransport(identity: identity, hub: hub, registry: registry, pairing: pairing)
+            self.pairing = pairing
+            self.transport = transport
+            Task {
+                do { try await transport.start() } catch { errors.append("Wi‑Fi listener failed: \(error)") }
+            }
+        } catch {
+            errors.append("Could not load the Mac's identity from the Keychain: \(error)")
+        }
+    }
+
+    func revoke(_ device: Device) {
+        do { try transport?.revoke(device.keyId) } catch { errors.append("Could not remove \(device.name): \(error)") }
     }
 }
 
@@ -40,9 +60,14 @@ struct DebugPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("watchClaw").font(.headline)
-            if let error = host.serverError ?? lastError {
+            ForEach(host.errors + [lastError].compactMap { $0 }, id: \.self) { error in
                 Text(error).foregroundStyle(.red).font(.caption)
             }
+            if let pairing = host.pairing {
+                PairingSection(pairing: pairing)
+            }
+            DevicesSection(host: host)
+            Divider()
             if host.hub.pending.isEmpty {
                 Text("No pending prompts").foregroundStyle(.secondary)
             }
@@ -85,5 +110,67 @@ struct PromptRow: View {
         }
         .padding(8)
         .background(.quaternary, in: .rect(cornerRadius: 8))
+    }
+}
+
+struct PairingSection: View {
+    let pairing: Pairing
+
+    var body: some View {
+        if let deviceName = pairing.awaitingApproval {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("“\(deviceName)” wants to pair").bold()
+                Text("Only approve a device you just paired yourself.").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Approve") { pairing.decide(true) }.keyboardShortcut(.defaultAction)
+                    Button("Deny", role: .destructive) { pairing.decide(false) }
+                }
+            }
+        } else if let offer = pairing.offer {
+            VStack(spacing: 6) {
+                if let qr = QRCode.image(for: offer.url.absoluteString) {
+                    Image(nsImage: qr).interpolation(.none).resizable().frame(width: 200, height: 200)
+                }
+                HStack {
+                    Text("Scan with watchClaw on iPhone · \(Text(offer.expiresAt, style: .timer).monospacedDigit())")
+                        .font(.caption)
+                    Spacer()
+                    Button("Cancel") { pairing.end() }
+                }
+            }
+        } else {
+            Button("Pair a device…") { pairing.begin() }
+        }
+    }
+}
+
+struct DevicesSection: View {
+    let host: Host
+
+    var body: some View {
+        if !host.registry.devices.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Paired devices").font(.subheadline).foregroundStyle(.secondary)
+                ForEach(host.registry.devices) { device in
+                    HStack {
+                        Text(device.name.isEmpty ? "Unnamed device" : device.name)
+                        Spacer()
+                        Button("Remove", role: .destructive) { host.revoke(device) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+enum QRCode {
+    static func image(for text: String) -> NSImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage,
+              let cgImage = CIContext().createCGImage(output, from: output.extent)
+        else { return nil }
+        return NSImage(cgImage: cgImage, size: output.extent.size)
     }
 }

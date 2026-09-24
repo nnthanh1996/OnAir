@@ -10,10 +10,15 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../Shared/WatchClawKit"),
+        // Self-signed X.509 certificate for the host's TLS identity (avoids hand-rolled ASN.1).
+        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.9.0"),
     ],
     targets: [
         // Everything testable: PromptHub, the local socket protocol, server and client.
-        .target(name: "HostCore", dependencies: ["WatchClawKit"]),
+        .target(name: "HostCore", dependencies: [
+            "WatchClawKit",
+            .product(name: "X509", package: "swift-certificates"),
+        ]),
         // Menu-bar app (debug UI for now; transports and agents arrive in later steps).
         .executableTarget(name: "WatchClawHost", dependencies: ["HostCore", "WatchClawKit"]),
         // `watchclaw ask …` — lives here to share the socket protocol types with the host.

@@ -18,7 +18,8 @@ func makePrompt(expiresIn: TimeInterval = 60) -> Prompt {
     Prompt(
         source: "test", title: "Deploy?",
         options: [Option(id: "1", label: "Deploy"), Option(id: "2", label: "Cancel")],
-        expiresAt: .now + expiresIn
+        // Whole seconds survive the JSON millisecond round-trip exactly, so decoded prompts compare equal.
+        expiresAt: Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 + expiresIn).rounded(.up))
     )
 }
 
@@ -33,7 +34,7 @@ struct PromptHubTests {
         return task
     }
 
-    // MARK: answer(promptId:optionId:) — needs your implementation
+    // MARK: answer(promptId:optionId:)
 
     @Test func answerResolvesTheWaiter() async throws {
         let prompt = makePrompt()

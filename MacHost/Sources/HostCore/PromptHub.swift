@@ -23,15 +23,35 @@ public final class PromptHub {
     /// Prompts still waiting, oldest first. Transports resend these on `sync`.
     public private(set) var pending: [Prompt] = []
 
+    public enum Event: Equatable, Sendable {
+        case posted(Prompt)
+        case closed(UUID, CloseReason)
+    }
+
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Outcome, Never>] = [:]
+    @ObservationIgnored private var subscribers: [UUID: AsyncStream<Event>.Continuation] = [:]
 
     public init() {}
+
+    /// Live stream of posted/closed prompts, for transports that push to devices.
+    public func events() -> AsyncStream<Event> {
+        let (stream, continuation) = AsyncStream<Event>.makeStream()
+        let id = UUID()
+        subscribers[id] = continuation
+        continuation.onTermination = { _ in Task { @MainActor [weak self] in self?.subscribers[id] = nil } }
+        return stream
+    }
+
+    private func emit(_ event: Event) {
+        for subscriber in subscribers.values { subscriber.yield(event) }
+    }
 
     /// Publishes `prompt` and suspends until it is answered, expires or is cancelled.
     public func post(_ prompt: Prompt) async -> Outcome {
         await withCheckedContinuation { continuation in
             waiters[prompt.id] = continuation
             pending.append(prompt)
+            emit(.posted(prompt))
             let id = prompt.id
             let delay = max(0, prompt.expiresAt.timeIntervalSinceNow)
             Task { [weak self] in
@@ -70,6 +90,11 @@ public final class PromptHub {
         guard let waiter = waiters.removeValue(forKey: id) else { return false }
         pending.removeAll { $0.id == id }
         waiter.resume(returning: outcome)
+        switch outcome {
+        case .answered: emit(.closed(id, .answered))
+        case .expired: emit(.closed(id, .expired))
+        case .cancelled: emit(.closed(id, .cancelled))
+        }
         return true
     }
 }
