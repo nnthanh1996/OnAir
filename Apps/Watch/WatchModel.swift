@@ -44,6 +44,8 @@ final class WatchModel {
     @ObservationIgnored private var deviceKey: DeviceKey?
     /// Prompts we already buzzed for, so a resend after reconnecting stays silent.
     @ObservationIgnored private var notified: Set<UUID> = []
+    /// APNs token, so the Mac can wake us when a decision arrives while we're suspended.
+    @ObservationIgnored private var pushToken: Data?
 
     private static let macDefaultsKey = "pairedMac"
 
@@ -58,6 +60,14 @@ final class WatchModel {
         let key = try DeviceKey.loadOrCreate()
         deviceKey = key
         return key
+    }
+
+    /// Called when watchOS hands us a (possibly new) APNs token. Sent now if connected,
+    /// otherwise with the next connection.
+    func setPushToken(_ token: Data) {
+        guard token != pushToken else { return }
+        pushToken = token
+        Task { try? await send(.pushToken(token)) }
     }
 
     // MARK: Pairing
@@ -78,7 +88,7 @@ final class WatchModel {
                 publicKey: key.publicKey.x963Representation,
                 deviceName: WKInterfaceDevice.current().name,
                 pairingToken: info.token,
-                apnsToken: nil
+                apnsToken: pushToken
             )))
             switch try open(await link.receive(), from: try info.macKey()) {
             case .registered:
@@ -179,6 +189,7 @@ final class WatchModel {
             // were away) and rebuild from its resend of everything still pending.
             prompts.removeAll()
             try await send(.sync)
+            if let pushToken { try await send(.pushToken(pushToken)) }
             while !Task.isCancelled {
                 handle(try open(await link.receive(), from: macKey))
             }

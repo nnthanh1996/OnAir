@@ -46,12 +46,13 @@ public struct PairingInfo: Codable, Sendable, Equatable {
 }
 
 extension Data {
-    var base64URL: String {
+    /// Unpadded base64url (RFC 4648 §5), as used in URLs and JWTs.
+    public var base64URL: String {
         base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 
-    init?(base64URL: String) {
+    public init?(base64URL: String) {
         var s = base64URL.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         s += String(repeating: "=", count: (4 - s.count % 4) % 4)
         self.init(base64Encoded: s)

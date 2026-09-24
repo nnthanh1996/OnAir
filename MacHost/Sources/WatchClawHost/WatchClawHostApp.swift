@@ -12,6 +12,8 @@ final class Host {
     var errors: [String] = []
     /// Present once the identity loaded; shown in the menu when Bluetooth can't serve.
     private(set) var bluetooth: BLETransport?
+    let pushSettings = PushSettings()
+    private(set) var pushNotifier: PushNotifier?
     @ObservationIgnored private let localSocket: LocalSocketServer
     @ObservationIgnored private var router: SessionRouter?
     @ObservationIgnored private var wifi: WiFiTransport?
@@ -32,7 +34,12 @@ final class Host {
             self.router = router
             self.wifi = wifi
             self.bluetooth = bluetooth
+            let settings = pushSettings
+            let pushNotifier = PushNotifier(hub: hub, registry: registry, router: router,
+                                            credentials: { settings.credentials() })
+            self.pushNotifier = pushNotifier
             router.start()
+            pushNotifier.start()
             bluetooth.start()
             Task {
                 do { try await wifi.start() } catch { errors.append("Wi‑Fi listener failed: \(error)") }
@@ -69,13 +76,15 @@ struct DebugPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("watchClaw").font(.headline)
-            ForEach(host.errors + [lastError, host.bluetooth?.problem].compactMap { $0 }, id: \.self) { error in
+            ForEach(host.errors + [lastError, host.bluetooth?.problem, host.pushNotifier?.lastError].compactMap { $0 },
+                    id: \.self) { error in
                 Text(error).foregroundStyle(.red).font(.caption)
             }
             if let pairing = host.pairing {
                 PairingSection(pairing: pairing)
             }
             DevicesSection(host: host)
+            PushSection(settings: host.pushSettings)
             Divider()
             if host.hub.pending.isEmpty {
                 Text("No pending prompts").foregroundStyle(.secondary)
@@ -188,5 +197,45 @@ enum QRCode {
               let cgImage = CIContext().createCGImage(output, from: output.extent)
         else { return nil }
         return NSImage(cgImage: cgImage, size: output.extent.size)
+    }
+}
+
+/// APNs setup, so the Mac can wake the watch when its app isn't open.
+struct PushSection: View {
+    @Bindable var settings: PushSettings
+    @State private var importError: String?
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("Team ID", text: $settings.teamId)
+                TextField("Key ID", text: $settings.keyId)
+                Toggle("Sandbox (apps installed from Xcode)", isOn: $settings.sandbox)
+                HStack {
+                    Button(settings.hasKey ? "Replace .p8 key…" : "Import .p8 key…", action: importKey)
+                    if settings.hasKey { Label("Key in Keychain", systemImage: "key.fill").font(.caption) }
+                }
+                if let importError { Text(importError).font(.caption).foregroundStyle(.red) }
+            }
+            .textFieldStyle(.roundedBorder)
+            .padding(.top, 4)
+        } label: {
+            Label(settings.credentials() == nil ? "Push notifications: not set up" : "Push notifications: ready",
+                  systemImage: "bell")
+        }
+    }
+
+    private func importKey() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "p8") ?? .data]
+        panel.message = "Choose the APNs key (AuthKey_XXXXXXXXXX.p8) from your Apple Developer account"
+        NSApplication.shared.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try settings.importKey(from: url)
+            importError = nil
+        } catch {
+            importError = "Not a valid APNs key: \(error.localizedDescription)"
+        }
     }
 }

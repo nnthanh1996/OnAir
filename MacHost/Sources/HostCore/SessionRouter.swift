@@ -71,6 +71,11 @@ public final class SessionRouter {
         }
     }
 
+    /// Whether the device has an authenticated session right now (so it sees prompts live).
+    public func isConnected(_ keyId: String) -> Bool {
+        sessions.values.contains { $0.isOpen && $0.deviceKeyId == keyId }
+    }
+
     // MARK: Transport entry points
 
     /// A transport accepted a new connection. It has 10 s to present a valid first frame.
@@ -122,6 +127,12 @@ public final class SessionRouter {
             } catch {
                 send(.error(code: "\(error)", message: "Answer not accepted"), to: session)
             }
+        case .pushToken(let token):
+            // APNs tokens are 32 bytes today; allow headroom but refuse junk.
+            guard (8...256).contains(token.count) else {
+                return send(.error(code: "pushToken", message: "Invalid push token"), to: session)
+            }
+            try? registry.setPushToken(token, for: frame.keyId)
         case .ask:
             send(.error(code: "unsupported", message: "Voice requests are not available yet"), to: session)
         default:

@@ -51,6 +51,8 @@ public enum Message: Codable, Sendable, Equatable {
     case ask(id: UUID, text: String)
     case choose(promptId: UUID, optionId: String)
     case sync
+    /// The device's current APNs token (it can change, and usually arrives after pairing).
+    case pushToken(Data)
 
     // Mac → Watch
     case registered

@@ -8,7 +8,7 @@ public struct Device: Codable, Sendable, Identifiable, Equatable {
     public let keyId: String
     public let name: String
     public let publicKey: Data
-    public let apnsToken: Data?
+    public var apnsToken: Data?
     public let pairedAt: Date
 }
 
@@ -42,6 +42,13 @@ public final class DeviceRegistry {
         )
         devices.removeAll { $0.keyId == device.keyId }
         devices.append(device)
+        try save()
+    }
+
+    /// Records (or clears, with nil) the device's push token. Unknown devices are ignored.
+    public func setPushToken(_ token: Data?, for keyId: String) throws {
+        guard let index = devices.firstIndex(where: { $0.keyId == keyId }), devices[index].apnsToken != token else { return }
+        devices[index].apnsToken = token
         try save()
     }
 

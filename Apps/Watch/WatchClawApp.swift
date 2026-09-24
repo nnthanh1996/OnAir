@@ -1,8 +1,11 @@
 import SwiftUI
+import UserNotifications
 import WatchClawKit
+import WatchKit
 
 @main
 struct WatchClawApp: App {
+    @WKApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var model = WatchModel()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -10,6 +13,7 @@ struct WatchClawApp: App {
         WindowGroup {
             ContentView(model: model)
                 .task {
+                    appDelegate.model = model
                     #if DEBUG
                     // Simulator pairing until the iPhone app exists (step 6):
                     //   xcrun simctl launch <watch> com.alannguyen.watchclaw.watch -pairURL 'watchclaw://pair?d=…'
@@ -135,5 +139,30 @@ struct PromptCard: View {
             }
             Button("Cancel", role: .cancel) { confirming = nil }
         }
+    }
+}
+
+/// Push registration. The Mac sends a content-free "a decision is waiting" alert when this
+/// app isn't connected; tapping it opens the app, which reconnects and syncs the prompt.
+@MainActor
+final class AppDelegate: NSObject, WKApplicationDelegate {
+    /// Set once the UI is up; a token that arrived earlier is handed over then.
+    weak var model: WatchModel? {
+        didSet { if let token, let model { model.setPushToken(token) } }
+    }
+    private var token: Data?
+
+    func applicationDidFinishLaunching() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        WKApplication.shared().registerForRemoteNotifications()
+    }
+
+    func didRegisterForRemoteNotifications(withDeviceToken deviceToken: Data) {
+        token = deviceToken
+        model?.setPushToken(deviceToken)
+    }
+
+    func didFailToRegisterForRemoteNotificationsWithError(_ error: Error) {
+        // No push token (e.g. no aps-environment entitlement): decisions still arrive while the app is open.
     }
 }
