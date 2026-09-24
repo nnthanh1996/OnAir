@@ -1,0 +1,70 @@
+import Foundation
+import WatchClawKit
+
+/// One line of JSON sent by `watchclaw ask` over the local socket.
+public struct AskRequest: Codable, Sendable, Equatable {
+    public var title: String
+    public var body: String?
+    public var options: [String]
+    public var timeout: TimeInterval
+    public var risk: Risk
+
+    public init(
+        title: String, body: String? = nil, options: [String] = ["Approve", "Deny"],
+        timeout: TimeInterval = 120, risk: Risk = .low
+    ) {
+        self.title = title
+        self.body = body
+        self.options = options
+        self.timeout = timeout
+        self.risk = risk
+    }
+
+    /// Validates the request and turns it into a Prompt. Option ids are "1", "2", … in order.
+    public func prompt(source: String = "cli", now: Date = .now) throws(AskRequestError) -> Prompt {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...200).contains(title.count) else { throw AskRequestError("title must be 1–200 characters") }
+        guard (body?.count ?? 0) <= 1000 else { throw AskRequestError("body must be at most 1000 characters") }
+        let labels = options.map { $0.trimmingCharacters(in: .whitespaces) }
+        guard (1...6).contains(labels.count), labels.allSatisfy({ (1...40).contains($0.count) }) else {
+            throw AskRequestError("give 1–6 options, each 1–40 characters")
+        }
+        guard (5...3600).contains(timeout) else { throw AskRequestError("timeout must be 5–3600 seconds") }
+        return Prompt(
+            source: source, title: title, body: body,
+            options: labels.enumerated().map { Option(id: String($0.offset + 1), label: $0.element) },
+            risk: risk, expiresAt: now + timeout
+        )
+    }
+}
+
+public struct AskRequestError: Error, Equatable {
+    public let message: String
+    init(_ message: String) { self.message = message }
+}
+
+/// One line of JSON sent back to `watchclaw ask`.
+public struct AskResponse: Codable, Sendable, Equatable {
+    public enum Status: String, Codable, Sendable {
+        case answered, expired, cancelled, rejected
+    }
+
+    public var status: Status
+    public var option: Option?
+    public var message: String?
+
+    public init(_ outcome: PromptHub.Outcome) {
+        switch outcome {
+        case .answered(let option): self.status = .answered; self.option = option
+        case .expired: self.status = .expired
+        case .cancelled: self.status = .cancelled
+        }
+    }
+
+    public static func rejected(_ message: String) -> AskResponse {
+        var r = AskResponse(.cancelled)
+        r.status = .rejected
+        r.message = message
+        return r
+    }
+}
