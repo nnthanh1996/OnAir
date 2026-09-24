@@ -27,6 +27,7 @@ targets:
         # Standalone until the iPhone pairing app arrives (step 6).
         WKWatchOnly: true
         NSLocalNetworkUsageDescription: watchClaw connects to your Mac on the local network.
+        NSBluetoothAlwaysUsageDescription: watchClaw reaches your Mac over Bluetooth when Wi‑Fi isn't available.
         NSAppTransportSecurity:
           # The Mac is reached by its .local name; trust comes from pinning its key, not a CA.
           NSAllowsLocalNetworking: true

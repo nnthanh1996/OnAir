@@ -10,8 +10,11 @@ final class Host {
     let registry = DeviceRegistry()
     private(set) var pairing: Pairing?
     var errors: [String] = []
+    /// Present once the identity loaded; shown in the menu when Bluetooth can't serve.
+    private(set) var bluetooth: BLETransport?
     @ObservationIgnored private let localSocket: LocalSocketServer
-    @ObservationIgnored private var transport: WiFiTransport?
+    @ObservationIgnored private var router: SessionRouter?
+    @ObservationIgnored private var wifi: WiFiTransport?
 
     init() {
         NSApplication.shared.setActivationPolicy(.accessory) // menu bar only, no Dock icon
@@ -22,11 +25,17 @@ final class Host {
         do {
             let identity = try Identity.loadOrCreate()
             let pairing = Pairing(identity: identity, port: WiFiTransport.defaultPort)
-            let transport = WiFiTransport(identity: identity, hub: hub, registry: registry, pairing: pairing)
+            let router = SessionRouter(identity: identity, hub: hub, registry: registry, pairing: pairing)
+            let wifi = WiFiTransport(router: router, identity: identity)
+            let bluetooth = BLETransport(router: router, identity: identity)
             self.pairing = pairing
-            self.transport = transport
+            self.router = router
+            self.wifi = wifi
+            self.bluetooth = bluetooth
+            router.start()
+            bluetooth.start()
             Task {
-                do { try await transport.start() } catch { errors.append("Wi‑Fi listener failed: \(error)") }
+                do { try await wifi.start() } catch { errors.append("Wi‑Fi listener failed: \(error)") }
             }
         } catch {
             errors.append("Could not load the Mac's identity from the Keychain: \(error)")
@@ -34,7 +43,7 @@ final class Host {
     }
 
     func revoke(_ device: Device) {
-        do { try transport?.revoke(device.keyId) } catch { errors.append("Could not remove \(device.name): \(error)") }
+        do { try router?.revoke(device.keyId) } catch { errors.append("Could not remove \(device.name): \(error)") }
     }
 }
 
@@ -60,7 +69,7 @@ struct DebugPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("watchClaw").font(.headline)
-            ForEach(host.errors + [lastError].compactMap { $0 }, id: \.self) { error in
+            ForEach(host.errors + [lastError, host.bluetooth?.problem].compactMap { $0 }, id: \.self) { error in
                 Text(error).foregroundStyle(.red).font(.caption)
             }
             if let pairing = host.pairing {

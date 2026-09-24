@@ -25,6 +25,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>watchClaw reaches your Mac over Bluetooth when Wi‑Fi isn't available.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>watchClaw connects to your Mac on the local network.</string>
 	<key>WKApplication</key>

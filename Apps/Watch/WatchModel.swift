@@ -1,8 +1,12 @@
 import CryptoKit
 import Foundation
 import Observation
+import OSLog
 import WatchClawKit
 import WatchKit
+
+/// Link selection and connection outcomes: `log stream --predicate 'subsystem == "com.alannguyen.watchclaw"'`.
+private let log = Logger(subsystem: "com.alannguyen.watchclaw", category: "link")
 
 /// The Mac this watch is paired with. Public data only; persisted in UserDefaults.
 struct PairedMac: Codable, Equatable {
@@ -21,7 +25,7 @@ final class WatchModel {
         case unpaired
         case pairing
         case connecting
-        case connected
+        case connected(LinkKind)
         case offline(String)
     }
 
@@ -32,7 +36,9 @@ final class WatchModel {
     private(set) var banner: String?
 
     @ObservationIgnored private var mac: PairedMac?
-    @ObservationIgnored private var link: WiFiLink?
+    @ObservationIgnored private var link: (any DeviceLink)?
+    /// A Wi‑Fi link found while running on Bluetooth; the next session adopts it.
+    @ObservationIgnored private var upgrade: WiFiLink?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var replay = ReplayGuard()
     @ObservationIgnored private var deviceKey: DeviceKey?
@@ -114,31 +120,57 @@ final class WatchModel {
         loop = nil
         link?.close()
         link = nil
+        upgrade?.close()
+        upgrade = nil
         if mac != nil { status = .offline("Not connected") }
     }
 
     /// One connection's lifetime. Returns whether it got connected at all (resets backoff).
     private func runSession(_ mac: PairedMac) async -> Bool {
         status = .connecting
-        let link: WiFiLink
+        let link: any DeviceLink
         let macKey: P256.Signing.PublicKey
         do {
             macKey = try mac.key()
-            link = try await reach(mac.hosts, port: mac.port, pinning: macKey)
+            if let upgrade {
+                self.upgrade = nil
+                link = upgrade
+            } else {
+                link = try await reach(mac.hosts, port: mac.port, pinning: macKey)
+            }
         } catch {
-            status = .offline("Mac not reachable")
+            if !Task.isCancelled { status = .offline("Mac not reachable") }
+            return false
+        }
+        // Cancelled while connecting (e.g. pairing with a new Mac started): don't adopt the link.
+        guard !Task.isCancelled else {
+            link.close()
             return false
         }
         self.link = link
-        status = .connected
-        let keepAlive = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(20))
-                try? await link.ping()
+        status = .connected(link.kind)
+        let background = Task { [weak self] in
+            if let wifi = link as? WiFiLink {
+                // Idle WebSockets get dropped; a ping every 20 s keeps it open.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(20))
+                    try? await wifi.ping()
+                }
+            } else {
+                // On Bluetooth: move back to Wi‑Fi as soon as it's reachable again.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    guard let self, let wifi = try? await self.reachWiFi(mac.hosts, port: mac.port, pinning: macKey)
+                    else { continue }
+                    guard !Task.isCancelled else { return wifi.close() }
+                    self.upgrade = wifi
+                    link.close() // ends this session; the next one adopts `upgrade`
+                    return
+                }
             }
         }
         defer {
-            keepAlive.cancel()
+            background.cancel()
             link.close()
             if self.link === link { self.link = nil }
         }
@@ -151,25 +183,56 @@ final class WatchModel {
                 handle(try open(await link.receive(), from: macKey))
             }
         } catch {
-            if !Task.isCancelled { status = .offline("Connection lost") }
+            if !Task.isCancelled, upgrade == nil { status = .offline("Connection lost") }
         }
         return true
     }
 
-    /// Tries each advertised host name in order.
-    private func reach(_ hosts: [String], port: UInt16, pinning macKey: P256.Signing.PublicKey) async throws -> WiFiLink {
+    /// Wi‑Fi first (each advertised host name in turn), then Bluetooth LE.
+    private func reach(_ hosts: [String], port: UInt16, pinning macKey: P256.Signing.PublicKey) async throws -> any DeviceLink {
+        if let wifi = try? await reachWiFi(hosts, port: port, pinning: macKey) { return wifi }
+        try Task.checkCancellation()
+        let ble = BLELink(macKeyId: macKey.keyId)
+        // Generous: the first Bluetooth connection includes the OS pairing prompt.
+        let started = ContinuousClock.now
+        do {
+            try await withDeadline(.seconds(30), closing: ble) { try await ble.connect() }
+        } catch {
+            log.error("Bluetooth failed after \(ContinuousClock.now - started, privacy: .public): \(error, privacy: .public)")
+            throw error
+        }
+        log.info("Bluetooth connected in \(ContinuousClock.now - started, privacy: .public)")
+        return ble
+    }
+
+    private func reachWiFi(_ hosts: [String], port: UInt16, pinning macKey: P256.Signing.PublicKey) async throws -> WiFiLink {
         var lastError: Error = URLError(.cannotFindHost)
         for host in hosts {
             let link = WiFiLink(pinnedKey: macKey)
+            let started = ContinuousClock.now
             do {
-                try await link.connect(host: host, port: port)
+                // Generous enough for a cold first connection; an unreachable host usually fails fast.
+                try await withDeadline(.seconds(6), closing: link) { try await link.connect(host: host, port: port) }
+                log.info("Wi‑Fi \(host, privacy: .public) connected in \(ContinuousClock.now - started, privacy: .public)")
                 return link
             } catch {
+                log.error("Wi‑Fi \(host, privacy: .public) failed after \(ContinuousClock.now - started, privacy: .public): \(error, privacy: .public)")
                 link.close()
                 lastError = error
             }
         }
         throw lastError
+    }
+
+    /// Runs `operation`, closing `link` if it takes longer than `limit`; links fail
+    /// in-flight work on close, so this turns a hang into an error.
+    private func withDeadline(_ limit: Duration, closing link: any DeviceLink, _ operation: () async throws -> Void) async throws {
+        let timer = Task {
+            try await Task.sleep(for: limit)
+            link.close()
+        }
+        defer { timer.cancel() }
+        try await operation()
     }
 
     // MARK: Messages

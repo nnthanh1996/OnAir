@@ -42,17 +42,23 @@ final class WiFiTransportTests {
     let registry = DeviceRegistry(fileURL: FileManager.default.temporaryDirectory
         .appending(path: "wc-\(UUID().uuidString)/devices.json"))
     let pairing: Pairing
+    let router: SessionRouter
     let transport: WiFiTransport
     var port: UInt16 = 0
 
     init() async throws {
         pairing = Pairing(identity: identity, port: 0)
-        transport = WiFiTransport(identity: identity, hub: hub, registry: registry, pairing: pairing, port: 0)
+        router = SessionRouter(identity: identity, hub: hub, registry: registry, pairing: pairing)
+        transport = WiFiTransport(router: router, identity: identity, port: 0)
+        router.start()
         port = try await transport.start()
     }
 
     deinit {
-        MainActor.assumeIsolated { transport.stop() }
+        MainActor.assumeIsolated {
+            transport.stop()
+            router.stop()
+        }
     }
 
     func connectedDevice(key: P256.Signing.PrivateKey = P256.Signing.PrivateKey()) async throws -> TestDevice {
@@ -145,7 +151,7 @@ final class WiFiTransportTests {
 
     @Test func revokedDeviceIsDisconnected() async throws {
         let device = try await pairedDevice()
-        try transport.revoke(device.key.publicKey.keyId)
+        try router.revoke(device.key.publicKey.keyId)
         #expect(registry.devices.isEmpty)
         await #expect(throws: (any Error).self) { _ = try await device.next() }
     }

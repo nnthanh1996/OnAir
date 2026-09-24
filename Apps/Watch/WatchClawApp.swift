@@ -76,7 +76,7 @@ struct StatusRow: View {
         case .unpaired: "Not paired"
         case .pairing: "Pairing…"
         case .connecting: "Connecting…"
-        case .connected: "Connected"
+        case .connected(let kind): "Connected · \(kind.rawValue)"
         case .offline(let reason): reason
         }
     }

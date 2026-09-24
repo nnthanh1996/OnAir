@@ -22,9 +22,14 @@ struct SimulatorE2ETests {
         let registry = DeviceRegistry(fileURL: FileManager.default.temporaryDirectory
             .appending(path: "wc-e2e-\(UUID().uuidString)/devices.json"))
         let pairing = Pairing(identity: identity, port: WiFiTransport.defaultPort)
-        let transport = WiFiTransport(identity: identity, hub: hub, registry: registry, pairing: pairing)
+        let router = SessionRouter(identity: identity, hub: hub, registry: registry, pairing: pairing)
+        let transport = WiFiTransport(router: router, identity: identity)
+        router.start()
         try await transport.start()
-        defer { transport.stop() }
+        defer {
+            transport.stop()
+            router.stop()
+        }
 
         try pairing.begin().url.absoluteString.write(toFile: linkFile, atomically: true, encoding: .utf8)
         print("E2E: pairing link written to \(linkFile)")
