@@ -13,6 +13,7 @@ final class Host {
     /// Present once the identity loaded; shown in the menu when Bluetooth can't serve.
     private(set) var bluetooth: BLETransport?
     let pushSettings = PushSettings()
+    let agentSettings = AgentSettings()
     private(set) var pushNotifier: PushNotifier?
     @ObservationIgnored private let localSocket: LocalSocketServer
     @ObservationIgnored private var router: SessionRouter?
@@ -38,6 +39,14 @@ final class Host {
             let pushNotifier = PushNotifier(hub: hub, registry: registry, router: router,
                                             credentials: { settings.credentials() })
             self.pushNotifier = pushNotifier
+            // Voice requests: on-device model proposes, the watch approves, the Mac runs it.
+            // The backend is read per request, so changing it in the menu applies to the next one.
+            let agentSettings = agentSettings
+            let agent = Agent(hub: hub, propose: { request, shortcuts in
+                let backend = try await MainActor.run { try agentSettings.backend() }
+                return try await backend.propose(request, shortcuts: shortcuts)
+            })
+            router.askHandler = { await agent.handle($0) }
             router.start()
             pushNotifier.start()
             bluetooth.start()
@@ -85,6 +94,7 @@ struct DebugPanel: View {
             }
             DevicesSection(host: host)
             PushSection(settings: host.pushSettings)
+            AgentSection(settings: host.agentSettings)
             Divider()
             if host.hub.pending.isEmpty {
                 Text("No pending prompts").foregroundStyle(.secondary)
@@ -236,6 +246,45 @@ struct PushSection: View {
             importError = nil
         } catch {
             importError = "Not a valid APNs key: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// Which model turns voice requests into plans.
+struct AgentSection: View {
+    @Bindable var settings: AgentSettings
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("Model", selection: $settings.kind) {
+                    Text("Apple Intelligence (on-device)").tag(AgentSettings.Kind.appleIntelligence)
+                    Text("Local model server").tag(AgentSettings.Kind.local)
+                }
+                .labelsHidden()
+                if settings.kind == .local {
+                    TextField("Server URL (Ollama :11434, LM Studio :1234)", text: $settings.baseURL)
+                    TextField("Model name, e.g. qwen3:4b", text: $settings.model)
+                    Toggle("Allow a server on another machine", isOn: $settings.allowNonLocalServer)
+                }
+                if let problem {
+                    Text(problem).font(.caption).foregroundStyle(.orange)
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+            .padding(.top, 4)
+        } label: {
+            Label(settings.kind == .appleIntelligence ? "Voice model: Apple Intelligence" : "Voice model: \(settings.model.isEmpty ? "local" : settings.model)",
+                  systemImage: "waveform")
+        }
+    }
+
+    private var problem: String? {
+        do {
+            _ = try settings.backend()
+            return nil
+        } catch {
+            return error.localizedDescription
         }
     }
 }

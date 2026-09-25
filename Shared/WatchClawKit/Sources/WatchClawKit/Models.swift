@@ -1,7 +1,17 @@
 import Foundation
 
-public enum Risk: String, Codable, Sendable {
+public enum Risk: String, Codable, Sendable, Comparable {
     case low, medium, high
+
+    private var rank: Int {
+        switch self {
+        case .low: 0
+        case .medium: 1
+        case .high: 2
+        }
+    }
+
+    public static func < (lhs: Risk, rhs: Risk) -> Bool { lhs.rank < rhs.rank }
 }
 
 public struct Option: Codable, Sendable, Hashable, Identifiable {

@@ -34,6 +34,8 @@ final class WatchModel {
     private(set) var prompts: [Prompt] = []
     /// Short feedback line: result of the last choice, or the last error.
     private(set) var banner: String?
+    /// True from sending a voice request until the Mac reports how it went.
+    private(set) var thinking = false
 
     @ObservationIgnored private var mac: PairedMac?
     @ObservationIgnored private var link: (any DeviceLink)?
@@ -270,9 +272,13 @@ final class WatchModel {
         case .promptClosed(let id, _):
             prompts.removeAll { $0.id == id }
             notified.remove(id)
+        case .thinking:
+            thinking = true
         case .result(_, let message):
+            thinking = false
             banner = message
         case .error(_, let message):
+            thinking = false
             banner = message
         default:
             break
@@ -285,6 +291,21 @@ final class WatchModel {
     }
 
     /// Sends the user's choice. The prompt disappears when the Mac confirms with `promptClosed`.
+    /// Sends a spoken request to the Mac. Its model proposes a plan, which comes back as a
+    /// normal prompt to approve; the outcome arrives as the banner.
+    func ask(_ text: String) async {
+        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !request.isEmpty else { return }
+        do {
+            thinking = true
+            try await send(.ask(id: UUID(), text: String(request.prefix(500))))
+        } catch {
+            thinking = false
+            banner = "Not sent: not connected to your Mac"
+            WKInterfaceDevice.current().play(.failure)
+        }
+    }
+
     func choose(_ option: Option, for prompt: Prompt) async {
         do {
             try await send(.choose(promptId: prompt.id, optionId: option.id))

@@ -34,6 +34,8 @@ public final class SessionRouter {
     private var sessions: [ObjectIdentifier: Session] = [:]
     private var replay = ReplayGuard()
     private var events: Task<Void, Never>?
+    /// Handles a device's voice request (`ask`); nil means voice requests are unavailable.
+    public var askHandler: (@MainActor (String) async -> (ok: Bool, message: String))?
 
     public init(identity: Identity, hub: PromptHub, registry: DeviceRegistry, pairing: Pairing) {
         self.identity = identity
@@ -133,8 +135,20 @@ public final class SessionRouter {
                 return send(.error(code: "pushToken", message: "Invalid push token"), to: session)
             }
             try? registry.setPushToken(token, for: frame.keyId)
-        case .ask:
-            send(.error(code: "unsupported", message: "Voice requests are not available yet"), to: session)
+        case .ask(let askId, let text):
+            let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let askHandler else {
+                return send(.error(code: "unsupported", message: "Voice requests are not set up on this Mac"), to: session)
+            }
+            guard (1...500).contains(request.count) else {
+                return send(.error(code: "ask", message: "Say a request of up to 500 characters"), to: session)
+            }
+            send(.thinking(askId: askId), to: session)
+            // Can take a while (model, then waiting for approval); keep handling this session's frames meanwhile.
+            Task {
+                let outcome = await askHandler(request)
+                if session.isOpen { send(.result(ok: outcome.ok, message: outcome.message), to: session) }
+            }
         default:
             send(.error(code: "unexpected", message: "Unexpected message"), to: session)
         }

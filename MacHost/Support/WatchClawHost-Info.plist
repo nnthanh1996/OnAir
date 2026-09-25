@@ -6,6 +6,8 @@
 	<string>com.alannguyen.watchclaw.host</string>
 	<key>CFBundleName</key>
 	<string>watchClaw Host</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>watchClaw controls apps like Music when you approve a request on your Apple Watch.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>watchClaw talks to your Apple Watch over Bluetooth when Wi‑Fi isn't available.</string>
 	<key>NSLocalNetworkUsageDescription</key>
