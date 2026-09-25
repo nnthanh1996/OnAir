@@ -4,8 +4,9 @@ import WatchClawKit
 /// Turns the app a local request came from into the name and small icon the watch shows.
 @MainActor
 enum SourceApps {
-    /// Watch-side icon size, in pixels. Small enough to ride along in every frame.
-    static let iconSide = 64
+    /// Icon size in pixels: the watch shows it at up to 72 pt on a 2× Retina screen, so 144 px
+    /// stays sharp. Still small enough (a few KB of PNG) to ride along with each question.
+    static let iconSide = 144
 
     private static var cache: [String: SourceApp] = [:]
 
@@ -31,6 +32,7 @@ enum SourceApps {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSGraphicsContext.current?.imageInterpolation = .high
         image.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
         return bitmap.representation(using: .png, properties: [:])
     }
