@@ -11,7 +11,7 @@ struct SettingsView: View {
     @State private var pane: Pane? = .watches
 
     enum Pane: String, CaseIterable, Identifiable {
-        case watches, voice, openClaw, notifications, about
+        case watches, voice, openClaw, notifications, permissions, about
         var id: Self { self }
 
         var title: String {
@@ -20,6 +20,7 @@ struct SettingsView: View {
             case .voice: "Voice Requests"
             case .openClaw: "OpenClaw"
             case .notifications: "Notifications"
+            case .permissions: "Permissions"
             case .about: "About"
             }
         }
@@ -30,6 +31,7 @@ struct SettingsView: View {
             case .voice: "waveform"
             case .openClaw: "terminal"
             case .notifications: "bell.badge"
+            case .permissions: "hand.raised.fill"
             case .about: "info.circle"
             }
         }
@@ -40,7 +42,8 @@ struct SettingsView: View {
             case .voice: .purple
             case .openClaw: .gray
             case .notifications: .red
-            case .about: .blue
+            case .permissions: .blue
+            case .about: .gray
             }
         }
     }
@@ -67,6 +70,7 @@ struct SettingsView: View {
                 case .voice: VoicePane(settings: host.agentSettings)
                 case .openClaw: OpenClawPane(host: host)
                 case .notifications: NotificationsPane(settings: host.pushSettings)
+                case .permissions: PermissionsPane(permissions: host.permissions)
                 case .about: AboutPane(host: host)
                 }
             }
@@ -252,6 +256,106 @@ private struct AboutPane: View {
                     Text(LocalSocket.defaultPath).font(.caption.monospaced()).textSelection(.enabled)
                 }
             }
+        }
+    }
+}
+
+private struct PermissionsPane: View {
+    let permissions: Permissions
+    @State private var busy = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Remembered after updates") {
+                    Label(signing.text, systemImage: "circle.fill")
+                        .labelStyle(StatusDotLabelStyle(color: signing.color))
+                }
+            } footer: {
+                Text(signing.explanation)
+            }
+
+            Section {
+                ForEach(Permissions.Item.allCases) { item in
+                    row(item)
+                }
+            } header: {
+                Text("Permissions")
+            } footer: {
+                Text("macOS asks for each of these once. Allow them here in one go, so watchClaw doesn't interrupt you later.")
+            }
+
+            Section {
+                HStack {
+                    Button("Refresh") { permissions.refresh() }
+                    Spacer()
+                    Button("Allow All Needed") {
+                        busy = true
+                        Task {
+                            await permissions.requestAllMissing()
+                            busy = false
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy)
+                }
+            }
+        }
+        .onAppear { permissions.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh() // e.g. back from System Settings
+        }
+    }
+
+    private var signing: (text: String, color: Color, explanation: String) {
+        switch permissions.signing {
+        case .team(let team):
+            ("Everything", .green,
+             "Signed with your Apple Development certificate (team \(team)), so macOS remembers the Keychain and privacy answers when watchClaw is rebuilt.")
+        case .localCertificate:
+            ("Privacy only", .orange,
+             "Privacy answers are remembered, but the Keychain asks for your password after each rebuild: it only trusts builds signed with an Apple Team ID. Add your Apple ID in Xcode › Settings › Accounts (free) to get an Apple Development certificate, then start watchClaw with run-host.sh again.")
+        case .temporary:
+            ("No", .red,
+             "This build has a temporary signature, so macOS asks again after every rebuild. Start watchClaw with run-host.sh.")
+        }
+    }
+
+    private func row(_ item: Permissions.Item) -> some View {
+        let status = permissions.statuses[item] ?? .unknown("")
+        return HStack(spacing: 12) {
+            Image(systemName: item.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(Color.blue.gradient, in: .rect(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                Text(item.purpose).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            statusView(status)
+            if status != .allowed {
+                Button(status == .notAsked || item == .music ? "Allow…" : "Open Settings…") {
+                    Task { await permissions.request(item) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statusView(_ status: Permissions.Status) -> some View {
+        switch status {
+        case .allowed:
+            Label("Allowed", systemImage: "circle.fill").labelStyle(StatusDotLabelStyle(color: .green))
+        case .denied:
+            Label("Not allowed", systemImage: "circle.fill").labelStyle(StatusDotLabelStyle(color: .red))
+        case .notAsked:
+            Label("Not asked yet", systemImage: "circle.fill").labelStyle(StatusDotLabelStyle(color: .orange))
+        case .unknown(let hint):
+            Label(hint.isEmpty ? "Unknown" : hint, systemImage: "circle.fill")
+                .labelStyle(StatusDotLabelStyle(color: .gray))
+                .font(.caption)
         }
     }
 }

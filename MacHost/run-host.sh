@@ -12,7 +12,17 @@ APP="$BIN/watchClaw Host.app"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN/WatchClawHost" "$APP/Contents/MacOS/WatchClawHost"
 cp Support/WatchClawHost-Info.plist "$APP/Contents/Info.plist"
-codesign --force --sign - "$APP" >/dev/null
+# A stable signature lets macOS remember Keychain and privacy permissions across rebuilds:
+# WATCHCLAW_SIGN_IDENTITY if set, else an Apple Development certificate, else a local one.
+IDENTITY="${WATCHCLAW_SIGN_IDENTITY:-}"
+if [ -z "$IDENTITY" ]; then
+    IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ { print $2; exit }')"
+fi
+if [ -z "$IDENTITY" ]; then
+    IDENTITY="watchClaw Local Signing"
+    Support/make-signing-cert.sh "$IDENTITY"
+fi
+codesign --force --sign "$IDENTITY" "$APP"
 pkill -x WatchClawHost 2>/dev/null || true
 sleep 1
 open "$APP"

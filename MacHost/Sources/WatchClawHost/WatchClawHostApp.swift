@@ -23,6 +23,11 @@ final class Host {
     private(set) var router: SessionRouter?
     /// Short fingerprint of this Mac's key, as watches and the iPhone app show it.
     private(set) var macFingerprint: String?
+    /// Keychain and privacy permissions, for the Settings › Permissions pane.
+    @ObservationIgnored private(set) lazy var permissions = Permissions(
+        keychainLoaded: { [weak self] in self?.macFingerprint != nil },
+        anyWatchConnected: { [weak self] in !(self?.router?.connected.isEmpty ?? true) }
+    )
     @ObservationIgnored private let localSocket: LocalSocketServer
     @ObservationIgnored private var pairRequests: PairRequestPresenter?
     @ObservationIgnored private var wifi: WiFiTransport?
