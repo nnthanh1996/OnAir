@@ -135,6 +135,11 @@ final class WatchModel {
 
     // MARK: Connection
 
+    /// Longest wait between reconnect attempts. Retries start at 1 s and double, so short drops
+    /// recover quickly while a Mac that's off or away costs little battery. Opening the app
+    /// always starts over with an immediate attempt.
+    static let maxReconnectDelay = Duration.seconds(300)
+
     /// Keeps a connection to the paired Mac, reconnecting with backoff, until `disconnect()`.
     func connect() {
         // Not while pairing: a loop for the previously paired Mac would fail against the new
@@ -146,7 +151,7 @@ final class WatchModel {
                 guard let self else { return }
                 if await self.runSession(mac) { delay = .seconds(1) }
                 try? await Task.sleep(for: delay)
-                delay = min(delay * 2, .seconds(30))
+                delay = min(delay * 2, Self.maxReconnectDelay)
             }
         }
     }

@@ -4,6 +4,7 @@ options:
   bundleIdPrefix: com.alannguyen.watchclaw
   deploymentTarget:
     watchOS: "26.0"
+    iOS: "26.0"
 packages:
   WatchClawKit:
     path: ../Shared/WatchClawKit
@@ -24,8 +25,9 @@ targets:
       properties:
         CFBundleDisplayName: watchClaw
         WKApplication: true
-        # Standalone until the iPhone pairing app arrives (step 6).
-        WKWatchOnly: true
+        # Companion of the iPhone app (which pairs it with the Mac), but it runs on its own.
+        WKCompanionAppBundleIdentifier: com.alannguyen.watchclaw
+        WKRunsIndependentlyOfCompanionApp: true
         NSLocalNetworkUsageDescription: watchClaw connects to your Mac on the local network.
         NSBluetoothAlwaysUsageDescription: watchClaw reaches your Mac over Bluetooth when Wi‑Fi isn't available.
         NSAppTransportSecurity:
@@ -39,3 +41,26 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.alannguyen.watchclaw.watch
+
+  WatchClawPhone:
+    type: application
+    platform: iOS
+    sources: [Phone]
+    dependencies:
+      - package: WatchClawKit
+      - target: WatchClaw # embedded: installing the iPhone app offers the watch app
+    info:
+      path: Phone/Info.plist
+      properties:
+        CFBundleDisplayName: watchClaw
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSCameraUsageDescription: watchClaw scans the pairing QR code shown by watchClaw on your Mac.
+        # The Camera app opens watchClaw when it scans the Mac's QR code.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.alannguyen.watchclaw.pair
+            CFBundleURLSchemes: [watchclaw]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alannguyen.watchclaw
+        TARGETED_DEVICE_FAMILY: "1"

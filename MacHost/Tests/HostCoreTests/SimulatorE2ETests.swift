@@ -15,15 +15,20 @@ import WatchClawKit
 @MainActor
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["WATCHCLAW_E2E"] != nil))
 struct SimulatorE2ETests {
+    /// WATCHCLAW_E2E_PORT lets this run beside a real host that already owns the default port.
+    static var port: UInt16 {
+        ProcessInfo.processInfo.environment["WATCHCLAW_E2E_PORT"].flatMap(UInt16.init) ?? WiFiTransport.defaultPort
+    }
+
     @Test func watchPairsReceivesPromptAndAnswers() async throws {
         let linkFile = try #require(ProcessInfo.processInfo.environment["WATCHCLAW_E2E"])
         let identity = Identity(privateKey: P256.Signing.PrivateKey())
         let hub = PromptHub()
         let registry = DeviceRegistry(fileURL: FileManager.default.temporaryDirectory
             .appending(path: "wc-e2e-\(UUID().uuidString)/devices.json"))
-        let pairing = Pairing(identity: identity, port: WiFiTransport.defaultPort)
+        let pairing = Pairing(identity: identity, port: Self.port)
         let router = SessionRouter(identity: identity, hub: hub, registry: registry, pairing: pairing)
-        let transport = WiFiTransport(router: router, identity: identity)
+        let transport = WiFiTransport(router: router, identity: identity, port: Self.port)
         router.start()
         try await transport.start()
         defer {

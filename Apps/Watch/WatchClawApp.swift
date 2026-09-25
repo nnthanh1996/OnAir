@@ -9,6 +9,7 @@ import WatchKit
 struct WatchClawApp: App {
     @WKApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var model = WatchModel()
+    @State private var phoneLink = PhoneLink()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -16,8 +17,10 @@ struct WatchClawApp: App {
             ContentView(model: model)
                 .task {
                     appDelegate.model = model
+                    phoneLink.model = model
+                    phoneLink.activate()
                     #if DEBUG
-                    // Simulator pairing until the iPhone app exists (step 6):
+                    // Pairing without the iPhone app (e.g. a lone watch simulator):
                     //   xcrun simctl launch <watch> com.alannguyen.watchclaw.watch -pairURL 'watchclaw://pair?d=…'
                     if let link = UserDefaults.standard.string(forKey: "pairURL"), let url = URL(string: link) {
                         await model.pair(with: url)
@@ -125,7 +128,10 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
     private var token: Data?
 
     func applicationDidFinishLaunching() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        // Provisional: no permission prompt. The Mac's "a decision is waiting" wake-ups arrive
+        // quietly in Notification Center; the first one offers "Deliver Prominently", which
+        // turns on alerts and sound in one tap. (watchOS never allows alerting without consent.)
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .provisional]) { _, _ in }
         WKApplication.shared().registerForRemoteNotifications()
     }
 
