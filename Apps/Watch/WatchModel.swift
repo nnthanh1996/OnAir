@@ -148,7 +148,8 @@ final class WatchModel {
         loop = Task { [weak self] in
             var delay = Duration.seconds(1)
             while !Task.isCancelled {
-                guard let self else { return }
+                // Ends once this Mac is forgotten or replaced by a new pairing.
+                guard let self, self.mac == mac else { return }
                 if await self.runSession(mac) { delay = .seconds(1) }
                 try? await Task.sleep(for: delay)
                 delay = min(delay * 2, Self.maxReconnectDelay)
@@ -166,7 +167,8 @@ final class WatchModel {
         if mac != nil { status = .offline("Not connected") }
     }
 
-    /// One connection's lifetime. Returns whether it got connected at all (resets backoff).
+    /// One connection's lifetime. Returns whether the Mac accepted this watch (resets backoff);
+    /// a TLS connection the Mac then refuses must not count, or retries would hammer it.
     private func runSession(_ mac: PairedMac) async -> Bool {
         status = .connecting
         let link: any DeviceLink
@@ -189,7 +191,8 @@ final class WatchModel {
             return false
         }
         self.link = link
-        status = .connected(link.kind)
+        // Still `.connecting`: only the Mac's first reply shows it accepted this watch.
+        var accepted = false
         let background = Task { [weak self] in
             if let wifi = link as? WiFiLink {
                 // Idle WebSockets get dropped; a ping every 20 s keeps it open.
@@ -223,12 +226,33 @@ final class WatchModel {
             try await send(.sync)
             if let pushToken { try await send(.pushToken(pushToken)) }
             while !Task.isCancelled {
-                handle(try open(await link.receive(), from: macKey))
+                let message = try open(await link.receive(), from: macKey)
+                if case .error(let code, _) = message, code == "unauthenticated" {
+                    // Signed by the pinned Mac: it really doesn't know this watch (removed on
+                    // the Mac, or this watch's key was lost). Retrying can't help.
+                    forgetMac()
+                    return false
+                }
+                if !accepted {
+                    accepted = true
+                    status = .connected(link.kind)
+                }
+                handle(message)
             }
         } catch {
-            if !Task.isCancelled, upgrade == nil { status = .offline("Connection lost") }
+            if !Task.isCancelled, upgrade == nil { status = .offline(accepted ? "Connection lost" : "Mac not reachable") }
         }
-        return true
+        return accepted
+    }
+
+    /// Drops the pairing the Mac no longer honors; the user pairs again from scratch.
+    private func forgetMac() {
+        mac = nil
+        UserDefaults.standard.removeObject(forKey: Self.macDefaultsKey)
+        loop = nil // the loop ends at its next turn, since `mac` changed
+        prompts.removeAll()
+        status = .unpaired
+        banner = "Your Mac no longer recognizes this watch. Pair it again."
     }
 
     /// Wi‑Fi first (each advertised host name in turn), then Bluetooth LE.
