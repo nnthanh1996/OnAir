@@ -8,15 +8,17 @@ struct StatusScreen: View {
     let app: SourceApp?
     let title: String
     let detail: String?
+    @Environment(\.watchTheme) private var theme
 
     var body: some View {
+        let foreground = theme.screen(mood).foreground.color
         VStack(spacing: 10) {
             Spacer(minLength: 0)
             Group {
                 if mood == .working {
                     WorkingDots(app: app)
                 } else {
-                    Mark(app: mood == .dormant ? nil : app, tint: mood == .dormant ? .white.opacity(0.35) : mood.foreground,
+                    Mark(app: mood == .dormant ? nil : app, tint: mood == .dormant ? foreground.opacity(0.35) : foreground,
                          breathes: mood == .idle)
                         .opacity(mood == .dormant ? 0.6 : 1)
                 }
@@ -24,11 +26,11 @@ struct StatusScreen: View {
             .frame(height: 84)
             Text(title)
                 .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(mood.foreground)
+                .foregroundStyle(foreground)
             if let detail {
                 Text(detail)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(mood.foreground.opacity(0.65))
+                    .foregroundStyle(foreground.opacity(0.65))
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
             }
@@ -56,15 +58,16 @@ private struct Mark: View {
 }
 
 /// A 3×3 grid (like the reference's pattern-lock screen) whose dots light up one after
-/// another in orange, blue and purple around the working app's icon.
+/// another, in the theme's activity colors, around the working app's icon.
 private struct WorkingDots: View {
     let app: SourceApp?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.watchTheme) private var theme
 
     /// Visiting order: a loop around the edge, so the light travels like a pen stroke.
     private let path = [0, 1, 2, 5, 8, 7, 6, 3]
-    private let colors = [Theme.orange, Theme.blue, Theme.purple]
+    private var colors: [Color] { theme.colors.activity.map(\.color) }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion || isLuminanceReduced)) { timeline in
@@ -85,7 +88,7 @@ private struct WorkingDots: View {
     @ViewBuilder
     private func dot(_ index: Int, t: Double) -> some View {
         if index == 4 {
-            AppIcon(app: app, size: 30, tint: .white)
+            AppIcon(app: app, size: 30, tint: theme.colors.working.foreground.color)
         } else {
             travellingDot(index, t: t)
         }
@@ -100,23 +103,25 @@ private struct WorkingDots: View {
         }()
         let color = colors[Int(t / Double(path.count)) % colors.count]
         return Circle()
-            .fill(heat > 0 ? color.opacity(0.35 + 0.65 * heat) : .white.opacity(0.25))
+            .fill(heat > 0 ? color.opacity(0.35 + 0.65 * heat) : theme.colors.working.foreground.color.opacity(0.25))
             .frame(width: 12 + 6 * heat, height: 12 + 6 * heat)
             .frame(width: 18, height: 18)
     }
 }
 
-/// Confirmation after a choice: purple, a check that draws itself, and what was sent.
+/// Confirmation after a choice: a check that draws itself, and what was sent.
 struct SentScreen: View {
     let label: String
     @State private var drawn = 0.0
+    @Environment(\.watchTheme) private var theme
 
     var body: some View {
+        let foreground = theme.colors.sent.foreground.color
         VStack(spacing: 12) {
             Spacer(minLength: 0)
             CheckShape()
                 .trim(from: 0, to: drawn)
-                .stroke(.white, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
+                .stroke(foreground, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
                 .frame(width: 70, height: 50)
             Text("Sent")
                 .font(.system(size: 17, weight: .bold))
@@ -126,7 +131,7 @@ struct SentScreen: View {
                 .lineLimit(2)
             Spacer(minLength: 0)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(foreground)
         .padding(.horizontal, 16)
         .onAppear { withAnimation(.easeOut(duration: 0.45)) { drawn = 1 } }
         .accessibilityElement(children: .combine)

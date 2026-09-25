@@ -12,6 +12,7 @@ struct PromptScreen: View {
     @State private var crown = 0.0
     @State private var confirming: Option?
     @State private var readingFull = false
+    @Environment(\.watchTheme) private var theme
 
     private var focused: Option { prompt.options[min(prompt.options.count - 1, max(0, Int(crown.rounded())))] }
 
@@ -34,7 +35,7 @@ struct PromptScreen: View {
                     }
                 }
                 .multilineTextAlignment(.center)
-                .foregroundStyle(Theme.ink)
+                .foregroundStyle(theme.colors.question.foreground.color)
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 12)
@@ -46,7 +47,8 @@ struct PromptScreen: View {
 
             // Deliberately no double-tap (hand gesture) shortcut: focus starts on the affirmative
             // option, so an accidental gesture would approve without the user looking.
-            CapButton(title: prompt.risk == .high ? "Choose…" : "Choose", fill: Theme.orangeCap) { select(focused) }
+            CapButton(title: prompt.risk == .high ? "Choose…" : "Choose", fill: theme.colors.question.cap.color,
+                      foreground: theme.colors.question.foreground.color) { select(focused) }
                 .accessibilityLabel("Choose \(focused.label)")
         }
         // Full height (the clock is hidden, see `ClockHider`): the header starts near the top
@@ -66,25 +68,26 @@ struct PromptScreen: View {
     }
 
     private var header: some View {
-        HStack(spacing: 5) {
-            AppIcon(app: prompt.app, size: 16)
+        let ink = theme.colors.question.foreground.color
+        return HStack(spacing: 5) {
+            AppIcon(app: prompt.app, size: 16, tint: ink)
             if count > 1 {
                 HStack(spacing: 3) {
                     ForEach(0..<min(count, 5), id: \.self) { index in
-                        Circle().fill(Theme.ink.opacity(index == 0 ? 0.9 : 0.3)).frame(width: 4, height: 4)
+                        Circle().fill(ink.opacity(index == 0 ? 0.9 : 0.3)).frame(width: 4, height: 4)
                     }
                 }
             }
             if prompt.risk == .high {
                 Text("HIGH RISK")
                     .font(.system(size: 9, weight: .heavy))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(theme.colors.working.foreground.color)
                     .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(Capsule().fill(Theme.navy))
+                    .background(Capsule().fill(theme.colors.working.background.color))
             }
             Text("\(prompt.app?.name ?? prompt.source) · \(Text(prompt.expiresAt, style: .timer))")
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                .foregroundStyle(Theme.ink.opacity(0.6))
+                .foregroundStyle(ink.opacity(0.6))
         }
     }
 
@@ -104,6 +107,7 @@ struct OptionWheel: View {
     @Binding var crown: Double
     let choose: (Option) -> Void
 
+    @Environment(\.watchTheme) private var theme
     private let visibleRows = 4
     /// Row height bounds; the actual height divides the available space among the visible rows.
     private let rowHeights = 28.0...40.0
@@ -170,21 +174,22 @@ struct OptionWheel: View {
     }
 
     private func row(_ option: Option, focused: Bool, height: Double) -> some View {
-        HStack(spacing: 8) {
+        let ink = theme.colors.question.foreground.color
+        return HStack(spacing: 8) {
             ZStack {
                 Circle()
-                    .fill(focused ? Theme.ink : .clear)
-                    .strokeBorder(Theme.ink.opacity(focused ? 1 : 0.45), lineWidth: 2)
+                    .fill(focused ? ink : .clear)
+                    .strokeBorder(ink.opacity(focused ? 1 : 0.45), lineWidth: 2)
                 if focused {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .black))
-                        .foregroundStyle(Theme.orange)
+                        .foregroundStyle(theme.colors.question.background.color)
                 }
             }
             .frame(width: focused ? 22 : 14, height: focused ? 22 : 14)
             Text(option.label)
                 .font(.system(size: focused ? 20 : 15, weight: focused ? .heavy : .semibold))
-                .foregroundStyle(Theme.ink.opacity(focused ? 1 : 0.6))
+                .foregroundStyle(ink.opacity(focused ? 1 : 0.6))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }
@@ -198,14 +203,15 @@ struct OptionWheel: View {
 /// The thin arc on the right edge that shows where the crown is in the list.
 private struct CrownIndicator: View {
     let position: Double
+    @Environment(\.watchTheme) private var theme
 
     var body: some View {
         GeometryReader { proxy in
             let height = proxy.size.height * 0.8
             let top = proxy.size.height * 0.1
             ZStack {
-                Capsule().fill(Theme.ink.opacity(0.2)).frame(width: 3, height: height)
-                Capsule().fill(Theme.ink).frame(width: 3, height: 14)
+                Capsule().fill(theme.colors.question.foreground.color.opacity(0.2)).frame(width: 3, height: height)
+                Capsule().fill(theme.colors.question.foreground.color).frame(width: 3, height: 14)
                     .offset(y: (position - 0.5) * (height - 14))
             }
             .position(x: proxy.size.width - 8, y: top + height / 2)

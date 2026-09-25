@@ -10,14 +10,18 @@ struct WatchClawApp: App {
     @WKApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var model = WatchModel()
     @State private var phoneLink = PhoneLink()
+    @State private var themes = ThemeStore()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             ContentView(model: model)
+                .environment(\.watchTheme, themes.theme)
+                .fontDesign(themes.theme.font.design)
                 .task {
                     appDelegate.model = model
                     phoneLink.model = model
+                    phoneLink.themes = themes
                     phoneLink.activate()
                     #if DEBUG
                     // Pairing without the iPhone app (e.g. a lone watch simulator):
@@ -43,11 +47,13 @@ struct WatchClawApp: App {
 /// or the connection status. The color says what's going on (see `Mood`).
 struct ContentView: View {
     let model: WatchModel
+    @Environment(\.watchTheme) private var theme
+    @State private var askingByVoice = false
 
     var body: some View {
         let mood = model.mood
         ZStack {
-            mood.background.ignoresSafeArea()
+            theme.screen(mood).background.color.ignoresSafeArea()
             ClockHider()
             if let sent = model.justSent {
                 SentScreen(label: sent)
@@ -57,7 +63,7 @@ struct ContentView: View {
                     Task { await model.choose(option, for: prompt) }
                 }
                 .id(prompt.id) // a new question starts with the first option focused
-                .background(Theme.orange.ignoresSafeArea())
+                .background(theme.colors.question.background.color.ignoresSafeArea())
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
                 StatusScreen(mood: mood, app: model.lastApp, title: statusTitle, detail: statusDetail)
@@ -67,6 +73,9 @@ struct ContentView: View {
                     .ignoresSafeArea(edges: .bottom)
                     .transition(.opacity)
             }
+        }
+        .fullScreenCover(isPresented: $askingByVoice) {
+            VoiceScreen(model: model) { askingByVoice = false }
         }
         .animation(.easeInOut(duration: 0.35), value: mood)
         .animation(.easeInOut(duration: 0.35), value: model.prompts.first?.id)
@@ -78,21 +87,12 @@ struct ContentView: View {
         }
     }
 
-    /// "Ask your Mac…" as the screen's bottom cap; disabled while the Mac thinks.
-    /// We draw the label; the real field sits on top, practically invisible, so a tap still opens
-    /// watchOS text input without the field's own rounded box and grey placeholder.
+    /// "Ask your Mac…" as the screen's bottom cap; opens the voice screen. Disabled while the Mac thinks.
     private func askCap(mood: Mood) -> some View {
-        ZStack {
-            Label("Ask your Mac…", systemImage: "mic.fill")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(mood.foreground.opacity(model.thinking ? 0.4 : 1))
-                .accessibilityHidden(true)
-            AskButton(model: model)
-                .textFieldStyle(.plain)
-                .opacity(0.011)
-        }
-        .frame(maxWidth: .infinity, minHeight: 26)
-        .capBackground(mood == .idle ? Theme.orangeCap : Theme.navyCap)
+        let colors = theme.screen(mood)
+        return CapButton(title: model.thinking ? "Thinking…" : "Ask your Mac…", systemImage: "mic.fill",
+                         fill: colors.cap.color, foreground: colors.foreground.color) { askingByVoice = true }
+            .disabled(model.thinking)
     }
 
     private var statusTitle: String {
@@ -100,7 +100,7 @@ struct ContentView: View {
         case .unpaired: "Not paired"
         case .pairing: "Pairing…"
         case .connecting, .offline: "Not connected"
-        case .connected: model.agentWorking ? "Working…" : "Listening"
+        case .connected: model.thinking ? "Thinking…" : model.agentWorking ? "Working…" : "Listening"
         }
     }
 

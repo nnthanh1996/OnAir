@@ -7,15 +7,16 @@ struct AppIcon: View {
     let app: SourceApp?
     var size: CGFloat = 64
     /// Tint for the fallback symbol.
-    var tint: Color = Theme.ink
+    let tint: Color
+    @Environment(\.watchTheme) private var theme
 
     var body: some View {
         Group {
-            if let data = app?.icon, let image = UIImage(data: data) {
+            if theme.icons.showAppIcons, let data = app?.icon, let image = UIImage(data: data) {
                 // macOS icons carry their own rounded shape and shadow.
                 Image(uiImage: image).resizable().interpolation(.high)
             } else {
-                Image(systemName: "laptopcomputer")
+                Image(systemName: theme.icons.mac.systemName)
                     .resizable()
                     .scaledToFit()
                     .fontWeight(.bold)
@@ -24,6 +25,6 @@ struct AppIcon: View {
             }
         }
         .frame(width: size, height: size)
-        .accessibilityLabel(app?.name ?? "Mac")
+        .accessibilityLabel(theme.icons.showAppIcons ? app?.name ?? "Mac" : "Mac")
     }
 }

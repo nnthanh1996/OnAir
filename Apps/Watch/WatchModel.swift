@@ -29,9 +29,9 @@ final class WatchModel {
         case offline(String)
     }
 
-    private(set) var status: Status
+    private(set) var status: Status { didSet { if status != oldValue { snapshotChanged() } } }
     /// Pending decisions, oldest first.
-    private(set) var prompts: [Prompt] = []
+    private(set) var prompts: [Prompt] = [] { didSet { if prompts != oldValue { snapshotChanged() } } }
     /// Short feedback line: result of the last choice, or the last error.
     private(set) var banner: String?
     /// Whether an agent on the Mac is busy (`activity` messages). Only meaningful while connected.
@@ -50,7 +50,9 @@ final class WatchModel {
         return (agentWorking || thinking) ? .working : .idle
     }
 
-    @ObservationIgnored private var mac: PairedMac?
+    @ObservationIgnored private var mac: PairedMac? { didSet { if mac != oldValue { snapshotChanged() } } }
+    /// Told whenever the snapshot for the iPhone app changes (pairing, connection, questions).
+    @ObservationIgnored var onSnapshotChange: ((WatchSnapshot) -> Void)?
     @ObservationIgnored private var link: (any DeviceLink)?
     /// A Wi‑Fi link found while running on Bluetooth; the next session adopts it.
     @ObservationIgnored private var upgrade: WiFiLink?
@@ -67,6 +69,28 @@ final class WatchModel {
     @ObservationIgnored private var pushToken: Data?
 
     private static let macDefaultsKey = "pairedMac"
+
+    /// This watch's state for the iPhone app.
+    var snapshot: WatchSnapshot {
+        let pairedMac = mac.map { mac in
+            WatchSnapshot.PairedMac(
+                name: mac.hosts.first.map { $0.hasSuffix(".local") ? String($0.dropLast(6)) : $0 } ?? "Mac",
+                fingerprint: (try? mac.key().keyId.prefix(8)).map(String.init) ?? "?"
+            )
+        }
+        let connection: WatchSnapshot.Connection = switch status {
+        case .unpaired: .unpaired
+        case .pairing: .pairing
+        case .connecting: .connecting
+        case .connected(let kind): .connected(kind)
+        case .offline(let reason): .offline(reason)
+        }
+        return WatchSnapshot(mac: pairedMac, connection: connection, pending: prompts.map(WatchSnapshot.PendingQuestion.init))
+    }
+
+    private func snapshotChanged() {
+        onSnapshotChange?(snapshot)
+    }
 
     init() {
         mac = UserDefaults.standard.data(forKey: Self.macDefaultsKey)
@@ -144,7 +168,14 @@ final class WatchModel {
     func connect() {
         // Not while pairing: a loop for the previously paired Mac would fail against the new
         // one and overwrite the pairing status. Pairing reconnects itself when it finishes.
-        guard loop == nil, status != .pairing, let mac else { return }
+        guard status != .pairing, let mac else { return }
+        if let loop {
+            // Already retrying, maybe waiting out a long backoff (e.g. the Mac slept for
+            // hours). Coming back to the app means "now": retry at once.
+            guard case .offline = status else { return }
+            loop.cancel()
+            self.loop = nil
+        }
         loop = Task { [weak self] in
             var delay = Duration.seconds(1)
             while !Task.isCancelled {
@@ -195,10 +226,18 @@ final class WatchModel {
         var accepted = false
         let background = Task { [weak self] in
             if let wifi = link as? WiFiLink {
-                // Idle WebSockets get dropped; a ping every 20 s keeps it open.
+                // A ping every 20 s keeps an idle WebSocket open and notices a Mac that went
+                // silent (asleep, off the network): no pong within 10 s ends the session, and
+                // the loop reconnects instead of waiting on a dead connection.
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(20))
-                    try? await wifi.ping()
+                    guard !Task.isCancelled else { return }
+                    do {
+                        try await self?.withDeadline(.seconds(10), closing: wifi) { try await wifi.ping() }
+                    } catch {
+                        link.close()
+                        return
+                    }
                 }
             } else {
                 // On Bluetooth: move back to Wi‑Fi as soon as it's reachable again.
@@ -223,6 +262,8 @@ final class WatchModel {
             // were away) and rebuild from its resend of everything still pending.
             prompts.removeAll()
             agentWorking = false // the Mac's reply to sync says whether it still is
+            // A request sent on an earlier connection can't report back on this one.
+            thinking = false
             try await send(.sync)
             if let pushToken { try await send(.pushToken(pushToken)) }
             while !Task.isCancelled {
@@ -378,6 +419,18 @@ final class WatchModel {
             try? await Task.sleep(for: .seconds(6))
             guard !Task.isCancelled, self?.banner == message else { return }
             self?.banner = nil
+        }
+    }
+
+    /// Sends a recorded request; the Mac transcribes it, then it continues like `ask`.
+    func ask(audio: Data) async {
+        do {
+            thinking = true
+            try await send(.askVoice(id: UUID(), audio: audio))
+        } catch {
+            thinking = false
+            show("Not sent: not connected to your Mac")
+            WKInterfaceDevice.current().play(.failure)
         }
     }
 

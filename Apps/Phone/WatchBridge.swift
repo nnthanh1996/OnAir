@@ -18,6 +18,12 @@ final class WatchBridge: NSObject {
     }
 
     private(set) var status: Status = .idle
+    /// The watch's last reported state (paired Mac, connection, waiting questions).
+    private(set) var watch: WatchSnapshot?
+    /// Whether the watch app is running right now, so `watch` is live rather than last known.
+    private(set) var watchAppOpen = false
+    /// File data of the theme the watch should use; re-sent once the session is up.
+    @ObservationIgnored private var themeData: Data?
 
     func activate() {
         guard WCSession.isSupported() else { return status = .failed("This iPhone can't talk to an Apple Watch") }
@@ -58,8 +64,51 @@ final class WatchBridge: NSObject {
     }
 }
 
+extension WatchBridge {
+    fileprivate func updateWatchState(_ context: [String: Any]) {
+        if let data = context[WatchSnapshot.contextKey] as? Data, let snapshot = try? WatchSnapshot.decode(data) {
+            watch = snapshot
+        }
+        watchAppOpen = WCSession.default.isReachable
+    }
+
+    /// Publishes `theme` to the watch as application context: only the latest value is kept
+    /// and watchOS delivers it even if the watch app is closed.
+    func sendTheme(_ theme: WatchTheme) {
+        themeData = try? theme.fileData()
+        publishTheme()
+    }
+
+    fileprivate func publishTheme() {
+        let session = WCSession.default
+        guard let themeData, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
+        try? session.updateApplicationContext(["theme": themeData])
+    }
+}
+
 extension WatchBridge: WCSessionDelegate {
-    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {}
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+        Task { @MainActor in
+            self.publishTheme()
+            self.updateWatchState(WCSession.default.receivedApplicationContext)
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
+        let data = context[WatchSnapshot.contextKey] as? Data
+        Task { @MainActor in
+            if let data, let snapshot = try? WatchSnapshot.decode(data) { self.watch = snapshot }
+            self.watchAppOpen = WCSession.default.isReachable
+        }
+    }
+
+    nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+        Task { @MainActor in self.watchAppOpen = WCSession.default.isReachable }
+    }
+    /// E.g. the watch app just got installed: give it the current theme.
+    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        Task { @MainActor in self.publishTheme() }
+    }
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) {
         session.activate() // the user switched to another watch

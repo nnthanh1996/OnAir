@@ -1,17 +1,63 @@
 import SwiftUI
 import UIKit
+import WatchClawKit
 
-/// The iPhone app has one job: get the Mac's pairing code onto the watch.
-/// Codes arrive by the in-app scanner, the Camera app (via the watchclaw:// link), or paste.
+/// The iPhone app gets the Mac's pairing code onto the watch and chooses the watch's theme.
+/// Pairing codes arrive by the in-app scanner, the Camera app (via the watchclaw:// link), or
+/// paste; themes by `.watchclawtheme` files or watchclaw://theme links.
 @main
 struct WatchClawPhoneApp: App {
     @State private var bridge = WatchBridge()
+    @State private var library = ThemeLibrary()
+    @State private var tab = Tab.pair
+    @State private var themeProblem: String?
+
+    enum Tab { case pair, themes }
 
     var body: some Scene {
         WindowGroup {
-            PairingView(bridge: bridge)
-                .task { bridge.activate() }
-                .onOpenURL { bridge.send($0.absoluteString) }
+            TabView(selection: $tab) {
+                PairTab(bridge: bridge)
+                    .tabItem { Label("Watch", systemImage: "applewatch.radiowaves.left.and.right") }
+                    .tag(Tab.pair)
+                ThemesView(library: library)
+                    .tabItem { Label("Themes", systemImage: "paintpalette") }
+                    .tag(Tab.themes)
+            }
+            .tint(.orange)
+            .task {
+                library.onSelect = { bridge.sendTheme($0) }
+                bridge.activate()
+                bridge.sendTheme(library.selected)
+            }
+            .onOpenURL(perform: open)
+            .alert("Couldn't install theme", isPresented: .constant(themeProblem != nil)) {
+                Button("OK") { themeProblem = nil }
+            } message: {
+                Text(themeProblem ?? "")
+            }
+        }
+    }
+
+    /// Routes an opened link or file: pairing links to Pair, themes to Themes (installed and used).
+    private func open(_ url: URL) {
+        let themeData: Data?
+        if url.isFileURL {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            themeData = try? Data(contentsOf: url)
+        } else {
+            themeData = WatchTheme.data(fromLink: url)
+        }
+        guard let themeData else {
+            tab = .pair
+            return bridge.send(url.absoluteString)
+        }
+        tab = .themes
+        do {
+            library.select(try library.install(themeData).id)
+        } catch {
+            themeProblem = error.localizedDescription
         }
     }
 }
