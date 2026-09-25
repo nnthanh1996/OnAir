@@ -1,10 +1,13 @@
 import CryptoKit
 import Foundation
+import Observation
 import WatchClawKit
 
 /// One device connection as a transport sees it: a pipe for whole encoded Frames.
 @MainActor
 public protocol FrameChannel: AnyObject, Sendable {
+    /// Which link carries this channel, for showing how a device is connected.
+    var kind: LinkKind { get }
     /// Sends one encoded Frame; `then` runs once it has been handed to the transport.
     func send(_ data: Data, then: (@Sendable () -> Void)?)
     func close()
@@ -17,7 +20,7 @@ public protocol FrameChannel: AnyObject, Sendable {
 /// Every session must authenticate with its first frame: either a `register` signed by the
 /// key it registers (plus a valid pairing token and the user's approval), or any frame signed
 /// by an already-paired device. Frames the Mac sends are signed with its identity key.
-@MainActor
+@MainActor @Observable
 public final class SessionRouter {
     @MainActor public final class Session: Sendable {
         fileprivate let channel: FrameChannel
@@ -27,17 +30,24 @@ public final class SessionRouter {
         fileprivate init(_ channel: FrameChannel) { self.channel = channel }
     }
 
-    private let identity: Identity
-    private let hub: PromptHub
-    private let activity: AgentActivity
-    private let registry: DeviceRegistry
-    private let pairing: Pairing
-    private var sessions: [ObjectIdentifier: Session] = [:]
-    private var replay = ReplayGuard()
-    private var events: Task<Void, Never>?
-    private var activityEvents: Task<Void, Never>?
+    /// Paired devices with an authenticated session right now, and the link each uses.
+    public private(set) var connected: [String: LinkKind] = [:]
+
+    @ObservationIgnored private let identity: Identity
+    @ObservationIgnored private let hub: PromptHub
+    @ObservationIgnored private let activity: AgentActivity
+    @ObservationIgnored private let registry: DeviceRegistry
+    @ObservationIgnored private let pairing: Pairing
+    @ObservationIgnored private var sessions: [ObjectIdentifier: Session] = [:]
+    @ObservationIgnored private var replay = ReplayGuard()
+    @ObservationIgnored private var events: Task<Void, Never>?
+    @ObservationIgnored private var activityEvents: Task<Void, Never>?
     /// Handles a device's voice request (`ask`); nil means voice requests are unavailable.
-    public var askHandler: (@MainActor (String) async -> (ok: Bool, message: String))?
+    @ObservationIgnored public var askHandler: (@MainActor (String) async -> (ok: Bool, message: String))?
+    /// Turns a recorded request (`askVoice`) into text; nil means recordings aren't accepted.
+    @ObservationIgnored public var transcribe: (@MainActor (Data) async throws -> String)?
+    /// Recordings are ~2 KB per second; this also keeps the frame within the 64 KB limit.
+    public static let maxVoiceBytes = 32 * 1024
 
     public init(
         identity: Identity, hub: PromptHub, activity: AgentActivity = AgentActivity(),
@@ -78,6 +88,7 @@ public final class SessionRouter {
         activityEvents = nil
         for session in sessions.values { session.channel.close() }
         sessions.removeAll()
+        refreshConnected()
     }
 
     /// Unpairs a device and drops its live sessions on every transport.
@@ -86,6 +97,14 @@ public final class SessionRouter {
         for session in sessions.values where session.deviceKeyId == keyId {
             session.channel.close()
         }
+    }
+
+    private func refreshConnected() {
+        var now: [String: LinkKind] = [:]
+        for session in sessions.values where session.isOpen {
+            if let keyId = session.deviceKeyId { now[keyId] = session.channel.kind }
+        }
+        if now != connected { connected = now }
     }
 
     /// Whether the device has an authenticated session right now (so it sees prompts live).
@@ -112,6 +131,7 @@ public final class SessionRouter {
     public func closed(_ session: Session) {
         session.isOpen = false
         sessions[ObjectIdentifier(session)] = nil
+        refreshConnected()
     }
 
     /// One complete encoded Frame arrived on `session`.
@@ -133,6 +153,7 @@ public final class SessionRouter {
             return send(.error(code: "replay", message: "Stale or repeated frame"), to: session)
         }
         session.deviceKeyId = frame.keyId
+        refreshConnected()
 
         switch envelope.message {
         case .sync:
@@ -152,18 +173,32 @@ public final class SessionRouter {
             }
             try? registry.setPushToken(token, for: frame.keyId)
         case .ask(let askId, let text):
-            let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let askHandler else {
+            guard askHandler != nil else {
                 return send(.error(code: "unsupported", message: "Voice requests are not set up on this Mac"), to: session)
             }
-            guard (1...500).contains(request.count) else {
+            guard (1...500).contains(text.trimmingCharacters(in: .whitespacesAndNewlines).count) else {
                 return send(.error(code: "ask", message: "Say a request of up to 500 characters"), to: session)
             }
             send(.thinking(askId: askId), to: session)
             // Can take a while (model, then waiting for approval); keep handling this session's frames meanwhile.
+            Task { await answerRequest(text, on: session) }
+        case .askVoice(let askId, let audio):
+            guard askHandler != nil, let transcribe else {
+                return send(.error(code: "unsupported", message: "Voice requests are not set up on this Mac"), to: session)
+            }
+            guard (1...Self.maxVoiceBytes).contains(audio.count) else {
+                return send(.error(code: "ask", message: "That recording is too long; keep it under 10 seconds"), to: session)
+            }
+            send(.thinking(askId: askId), to: session)
             Task {
-                let outcome = await askHandler(request)
-                if session.isOpen { send(.result(ok: outcome.ok, message: outcome.message), to: session) }
+                let text: String
+                do {
+                    text = try await transcribe(audio)
+                } catch {
+                    if session.isOpen { send(.result(ok: false, message: error.localizedDescription), to: session) }
+                    return
+                }
+                await answerRequest(text, on: session, heard: true)
             }
         default:
             send(.error(code: "unexpected", message: "Unexpected message"), to: session)
@@ -171,6 +206,19 @@ public final class SessionRouter {
     }
 
     // MARK: Internals
+
+    /// Runs a (typed or transcribed) request and reports the outcome to the asking device.
+    private func answerRequest(_ text: String, on session: Session, heard: Bool = false) async {
+        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let askHandler, (1...500).contains(request.count) else {
+            if session.isOpen { send(.error(code: "ask", message: "Say a request of up to 500 characters"), to: session) }
+            return
+        }
+        let outcome = await askHandler(request)
+        // For a spoken request, a failure says what was heard, so a mishearing is obvious.
+        let message = heard && !outcome.ok ? "Heard “\(request)”. \(outcome.message)" : outcome.message
+        if session.isOpen { send(.result(ok: outcome.ok, message: message), to: session) }
+    }
 
     private func register(_ envelope: Envelope, key: P256.Signing.PublicKey, session: Session) async {
         guard case .register(_, let rawName, let token, let apnsToken) = envelope.message else { return }
@@ -189,6 +237,7 @@ public final class SessionRouter {
             return close(session, code: "storage", message: "Could not save the device")
         }
         session.deviceKeyId = key.keyId
+        refreshConnected()
         send(.registered, to: session)
     }
 

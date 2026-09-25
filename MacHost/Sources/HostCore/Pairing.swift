@@ -12,6 +12,8 @@ public final class Pairing {
     public private(set) var offer: PairingInfo?
     /// Name of the device waiting for the user's approval, if any.
     public private(set) var awaitingApproval: String?
+    /// When that request is auto-denied.
+    public private(set) var approvalExpiresAt: Date?
 
     @ObservationIgnored private var approval: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var approvalRequest: UUID?
@@ -55,6 +57,7 @@ public final class Pairing {
             approval = continuation
             approvalRequest = request
             awaitingApproval = deviceName
+            approvalExpiresAt = .now + Double(timeout.components.seconds)
             Task { [weak self] in
                 try? await Task.sleep(for: timeout)
                 // Only time out *this* request, not a later one.
@@ -68,6 +71,7 @@ public final class Pairing {
         self.approval = nil
         approvalRequest = nil
         awaitingApproval = nil
+        approvalExpiresAt = nil
         approval.resume(returning: approved)
     }
 

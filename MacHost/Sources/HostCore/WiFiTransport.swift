@@ -9,6 +9,7 @@ public final class WiFiTransport {
     public static let defaultPort: UInt16 = 47_823
 
     private final class Channel: FrameChannel {
+        let kind = LinkKind.wifi
         let connection: NWConnection
         init(_ connection: NWConnection) { self.connection = connection }
 
@@ -68,12 +69,27 @@ public final class WiFiTransport {
             listener.start(queue: .main)
         }
         self.listener = listener
+        // If the system invalidates the listener later (e.g. network changes across sleep),
+        // start a fresh one so watches can reconnect.
+        listener.stateUpdateHandler = { [weak self] state in
+            guard case .failed = state else { return }
+            Task { @MainActor in await self?.restartListener() }
+        }
         return listener.port?.rawValue ?? requestedPort
     }
 
     public func stop() {
+        listener?.stateUpdateHandler = nil
         listener?.cancel()
         listener = nil
+    }
+
+    private func restartListener() async {
+        stop()
+        for attempt in 1...10 {
+            try? await Task.sleep(for: .seconds(min(attempt * 2, 10)))
+            if (try? await start()) != nil { return }
+        }
     }
 
     private func accept(_ connection: NWConnection) {

@@ -25,6 +25,7 @@ final class FakeAPNs: @unchecked Sendable {
 /// A transport-free channel: lets a test authenticate a device session directly on the router.
 @MainActor
 final class FakeChannel: FrameChannel {
+    let kind = LinkKind.wifi
     var sent: [Data] = []
     var closed = false
     func send(_ data: Data, then: (@Sendable () -> Void)?) { sent.append(data); then?() }
@@ -171,6 +172,19 @@ struct PushNotifierTests {
         defer { notifier.stop() }
         _ = Task { await hub.post(makePrompt()) }
         #expect(await eventually { !self.apns.requests.isEmpty })
+    }
+
+    @Test func connectedTracksAuthenticatedSessionsAndTheirLink() async throws {
+        let key = try pairedDevice(token: 8)
+        #expect(router.connected.isEmpty)
+        let channel = FakeChannel()
+        let session = router.open(channel)
+        #expect(router.connected.isEmpty) // open but not yet authenticated
+        let frame = try Frame.seal(.sync, keyId: key.publicKey.keyId) { try key.signature(for: $0) }
+        await router.receive(try frame.encoded(), from: session)
+        #expect(router.connected == [key.publicKey.keyId: .wifi])
+        router.closed(session)
+        #expect(router.connected.isEmpty)
     }
 
     @Test func deviceCanUpdateItsPushToken() async throws {

@@ -15,6 +15,7 @@ public final class BLETransport: NSObject {
     public private(set) var problem: String?
 
     fileprivate final class Channel: FrameChannel {
+        let kind = LinkKind.bluetooth
         let central: CBCentral
         weak var transport: BLETransport?
         var session: SessionRouter.Session?
