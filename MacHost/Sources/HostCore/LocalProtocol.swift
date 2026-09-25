@@ -1,27 +1,65 @@
 import Foundation
 import WatchClawKit
 
-/// One line of JSON sent by `watchclaw ask` over the local socket.
+/// The one line of JSON a local tool sends over the socket.
+public enum LocalRequest: Codable, Sendable, Equatable {
+    /// `watchclaw ask`: answered with an `AskResponse` once the prompt resolves.
+    case ask(AskRequest)
+    /// `watchclaw activity`: answered at once with an `ActivityAck`.
+    case activity(ActivityReport)
+}
+
+/// An agent reporting that it started or finished working.
+public struct ActivityReport: Codable, Sendable, Equatable {
+    /// Distinguishes concurrent agents, e.g. an agent session id.
+    public var id: String
+    public var working: Bool
+    /// Bundle id of the app the agent runs in, so the watch can show its icon.
+    public var appBundleID: String?
+
+    public init(id: String = "default", working: Bool, appBundleID: String? = nil) {
+        self.id = id
+        self.working = working
+        self.appBundleID = appBundleID
+    }
+
+    public var isValid: Bool { (1...128).contains(id.count) }
+}
+
+public struct ActivityAck: Codable, Sendable, Equatable {
+    public var ok: Bool
+    public var message: String?
+
+    public init(ok: Bool, message: String? = nil) {
+        self.ok = ok
+        self.message = message
+    }
+}
+
+/// The question sent by `watchclaw ask`.
 public struct AskRequest: Codable, Sendable, Equatable {
     public var title: String
     public var body: String?
     public var options: [String]
     public var timeout: TimeInterval
     public var risk: Risk
+    /// Bundle id of the app asking, so the watch can show its icon.
+    public var appBundleID: String?
 
     public init(
         title: String, body: String? = nil, options: [String] = ["Approve", "Deny"],
-        timeout: TimeInterval = 120, risk: Risk = .low
+        timeout: TimeInterval = 120, risk: Risk = .low, appBundleID: String? = nil
     ) {
         self.title = title
         self.body = body
         self.options = options
         self.timeout = timeout
         self.risk = risk
+        self.appBundleID = appBundleID
     }
 
     /// Validates the request and turns it into a Prompt. Option ids are "1", "2", … in order.
-    public func prompt(source: String = "cli", now: Date = .now) throws(AskRequestError) -> Prompt {
+    public func prompt(source: String = "cli", now: Date = .now, app: SourceApp? = nil) throws(AskRequestError) -> Prompt {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...200).contains(title.count) else { throw AskRequestError("title must be 1–200 characters") }
         guard (body?.count ?? 0) <= 1000 else { throw AskRequestError("body must be at most 1000 characters") }
@@ -33,7 +71,7 @@ public struct AskRequest: Codable, Sendable, Equatable {
         return Prompt(
             source: source, title: title, body: body,
             options: labels.enumerated().map { Option(id: String($0.offset + 1), label: $0.element) },
-            risk: risk, expiresAt: now + timeout
+            risk: risk, expiresAt: now + timeout, app: app
         )
     }
 }

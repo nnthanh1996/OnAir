@@ -34,8 +34,21 @@ final class WatchModel {
     private(set) var prompts: [Prompt] = []
     /// Short feedback line: result of the last choice, or the last error.
     private(set) var banner: String?
+    /// Whether an agent on the Mac is busy (`activity` messages). Only meaningful while connected.
+    private(set) var agentWorking = false
     /// True from sending a voice request until the Mac reports how it went.
     private(set) var thinking = false
+    /// The Mac app we last heard from (a question or agent activity), for its icon.
+    private(set) var lastApp: SourceApp?
+    /// The option just sent, shown for a moment as confirmation.
+    private(set) var justSent: String?
+
+    /// What the screen expresses, derived from the connection and what's happening on the Mac.
+    var mood: Mood {
+        guard case .connected = status else { return .dormant }
+        if justSent != nil { return .chosen }
+        return (agentWorking || thinking) ? .working : .idle
+    }
 
     @ObservationIgnored private var mac: PairedMac?
     @ObservationIgnored private var link: (any DeviceLink)?
@@ -46,6 +59,10 @@ final class WatchModel {
     @ObservationIgnored private var deviceKey: DeviceKey?
     /// Prompts we already buzzed for, so a resend after reconnecting stays silent.
     @ObservationIgnored private var notified: Set<UUID> = []
+    @ObservationIgnored private var choseReset: Task<Void, Never>?
+    /// The label of a choice just sent; the Mac's `result` echoing it is not news.
+    @ObservationIgnored private var pendingChoiceEcho: String?
+    @ObservationIgnored private var bannerReset: Task<Void, Never>?
     /// APNs token, so the Mac can wake us when a decision arrives while we're suspended.
     @ObservationIgnored private var pushToken: Data?
 
@@ -98,6 +115,9 @@ final class WatchModel {
                 UserDefaults.standard.set(try JSONEncoder().encode(mac), forKey: Self.macDefaultsKey)
                 self.mac = mac
                 banner = "Paired"
+                // The app may have become active while we waited for approval and started a
+                // loop for the previous Mac; replace it with one for this Mac.
+                disconnect()
                 connect()
             case .error(_, let message):
                 banner = message
@@ -190,6 +210,7 @@ final class WatchModel {
             // The Mac is the source of truth: drop what we had (some may have closed while we
             // were away) and rebuild from its resend of everything still pending.
             prompts.removeAll()
+            agentWorking = false // the Mac's reply to sync says whether it still is
             try await send(.sync)
             if let pushToken { try await send(.pushToken(pushToken)) }
             while !Task.isCancelled {
@@ -261,6 +282,7 @@ final class WatchModel {
         switch message {
         case .prompt(let prompt):
             guard prompt.expiresAt > .now else { return }
+            if let app = prompt.app { lastApp = app }
             if let index = prompts.firstIndex(where: { $0.id == prompt.id }) {
                 prompts[index] = prompt
             } else {
@@ -272,14 +294,23 @@ final class WatchModel {
         case .promptClosed(let id, _):
             prompts.removeAll { $0.id == id }
             notified.remove(id)
+        case .activity(let working, let app):
+            agentWorking = working
+            if let app { lastApp = app }
         case .thinking:
             thinking = true
         case .result(_, let message):
+            // The reply to our own choice just repeats its label; it neither ends a voice
+            // request nor needs showing (the Sent screen already did).
+            if let echo = pendingChoiceEcho, echo == message {
+                pendingChoiceEcho = nil
+                break
+            }
             thinking = false
-            banner = message
+            show(message)
         case .error(_, let message):
             thinking = false
-            banner = message
+            show(message)
         default:
             break
         }
@@ -306,12 +337,32 @@ final class WatchModel {
         }
     }
 
+    /// Shows a result (e.g. a voice request's outcome) under the status for a few seconds.
+    private func show(_ message: String) {
+        banner = message
+        bannerReset?.cancel()
+        bannerReset = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, self?.banner == message else { return }
+            self?.banner = nil
+        }
+    }
+
     func choose(_ option: Option, for prompt: Prompt) async {
         do {
+            pendingChoiceEcho = option.label // before sending: the reply can beat the send's completion
             try await send(.choose(promptId: prompt.id, optionId: option.id))
             WKInterfaceDevice.current().play(.click)
+            justSent = option.label
+            choseReset?.cancel()
+            choseReset = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2.5))
+                guard !Task.isCancelled else { return }
+                self?.justSent = nil
+            }
         } catch {
-            banner = "Not sent: not connected to your Mac"
+            pendingChoiceEcho = nil
+            show("Not sent: not connected to your Mac")
             WKInterfaceDevice.current().play(.failure)
         }
     }

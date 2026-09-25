@@ -1,10 +1,11 @@
 import Foundation
 import Network
 
-/// Unix-domain socket between local tools (`watchclaw ask`) and the host.
+/// Unix-domain socket between local tools (`watchclaw ask`, `watchclaw activity`) and the host.
 ///
-/// Protocol: the client sends one JSON line (`AskRequest`), the host replies with one
-/// JSON line (`AskResponse`) once the prompt is resolved, then closes.
+/// Protocol: the client sends one JSON line (`LocalRequest`), the host replies with one
+/// JSON line, then closes: an `AskResponse` once the prompt is resolved, or an `ActivityAck`
+/// right away.
 /// Access control: the socket's directory is 0700 and the socket 0600, so only the
 /// same macOS user can connect.
 public enum LocalSocket {
@@ -24,11 +25,13 @@ public enum LocalSocketError: Error {
 @MainActor
 public final class LocalSocketServer {
     private let hub: PromptHub
+    private let activity: AgentActivity
     private let path: String
     private var listener: NWListener?
 
-    public init(hub: PromptHub, path: String = LocalSocket.defaultPath) {
+    public init(hub: PromptHub, activity: AgentActivity, path: String = LocalSocket.defaultPath) {
         self.hub = hub
+        self.activity = activity
         self.path = path
     }
 
@@ -74,25 +77,42 @@ public final class LocalSocketServer {
     private func handle(_ connection: NWConnection) {
         connection.start(queue: .main)
         Task {
-            let response: AskResponse
+            let request: LocalRequest
             do {
-                let line = try await connection.receiveLine()
-                let prompt = try JSONDecoder().decode(AskRequest.self, from: line).prompt()
-                // If the requester goes away (Ctrl-C, killed hook), withdraw its prompt.
-                let hub = self.hub
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
-                    if isComplete || error != nil {
-                        Task { @MainActor in hub.cancel(prompt.id) }
-                    }
-                }
-                response = AskResponse(await hub.post(prompt))
-            } catch let error as AskRequestError {
-                response = .rejected(error.message)
+                request = try JSONDecoder().decode(LocalRequest.self, from: try await connection.receiveLine())
             } catch {
-                response = .rejected("malformed request")
+                try? await connection.sendLine(AskResponse.rejected("malformed request"))
+                return connection.cancel()
             }
-            try? await connection.sendLine(response)
+            switch request {
+            case .ask(let ask):
+                try? await connection.sendLine(await answer(ask, on: connection))
+            case .activity(let report):
+                guard report.isValid else {
+                    try? await connection.sendLine(ActivityAck(ok: false, message: "id must be 1–128 characters"))
+                    break
+                }
+                activity.report(id: report.id, working: report.working,
+                                app: SourceApps.resolve(bundleID: report.appBundleID))
+                try? await connection.sendLine(ActivityAck(ok: true))
+            }
             connection.cancel()
+        }
+    }
+
+    private func answer(_ request: AskRequest, on connection: NWConnection) async -> AskResponse {
+        do {
+            let prompt = try request.prompt(app: SourceApps.resolve(bundleID: request.appBundleID))
+            // If the requester goes away (Ctrl-C, killed hook), withdraw its prompt.
+            let hub = self.hub
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
+                if isComplete || error != nil {
+                    Task { @MainActor in hub.cancel(prompt.id) }
+                }
+            }
+            return AskResponse(await hub.post(prompt))
+        } catch {
+            return .rejected(error.message)
         }
     }
 }
@@ -100,11 +120,20 @@ public final class LocalSocketServer {
 public enum LocalSocketClient {
     /// Sends `request` to the host and waits for the user's answer.
     public static func ask(_ request: AskRequest, path: String = LocalSocket.defaultPath) async throws -> AskResponse {
+        try await exchange(.ask(request), path: path)
+    }
+
+    /// Tells the host an agent started or stopped working.
+    public static func report(_ report: ActivityReport, path: String = LocalSocket.defaultPath) async throws -> ActivityAck {
+        try await exchange(.activity(report), path: path)
+    }
+
+    private static func exchange<Response: Decodable>(_ request: LocalRequest, path: String) async throws -> Response {
         let connection = NWConnection(to: .unix(path: path), using: .tcp)
         defer { connection.cancel() }
         try await connection.ready()
         try await connection.sendLine(request)
-        return try JSONDecoder().decode(AskResponse.self, from: await connection.receiveLine())
+        return try JSONDecoder().decode(Response.self, from: await connection.receiveLine())
     }
 }
 

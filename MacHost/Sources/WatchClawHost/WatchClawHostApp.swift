@@ -7,6 +7,7 @@ import WatchClawKit
 @MainActor @Observable
 final class Host {
     let hub = PromptHub()
+    let activity = AgentActivity()
     let registry = DeviceRegistry()
     private(set) var pairing: Pairing?
     var errors: [String] = []
@@ -24,14 +25,16 @@ final class Host {
 
     init() {
         NSApplication.shared.setActivationPolicy(.accessory) // menu bar only, no Dock icon
-        localSocket = LocalSocketServer(hub: hub)
+        localSocket = LocalSocketServer(hub: hub, activity: activity)
         Task { [localSocket] in
             do { try await localSocket.start() } catch { errors.append("Local socket failed: \(error)") }
         }
         do {
             let identity = try Identity.loadOrCreate()
             let pairing = Pairing(identity: identity, port: WiFiTransport.defaultPort)
-            let router = SessionRouter(identity: identity, hub: hub, registry: registry, pairing: pairing)
+            let router = SessionRouter(
+                identity: identity, hub: hub, activity: activity, registry: registry, pairing: pairing
+            )
             let wifi = WiFiTransport(router: router, identity: identity)
             let bluetooth = BLETransport(router: router, identity: identity)
             self.pairing = pairing
@@ -111,7 +114,10 @@ struct DebugPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("watchClaw").font(.headline)
+            HStack {
+                Text("watchClaw").font(.headline)
+                if host.activity.isWorking { Text("· agent working").foregroundStyle(.secondary) }
+            }
             ForEach(host.errors + [lastError, host.bluetooth?.problem, host.pushNotifier?.lastError].compactMap { $0 },
                     id: \.self) { error in
                 Text(error).foregroundStyle(.red).font(.caption)
@@ -368,3 +374,4 @@ struct OpenClawSection: View {
         }
     }
 }
+

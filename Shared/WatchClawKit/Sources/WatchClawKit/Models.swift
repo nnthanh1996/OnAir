@@ -24,6 +24,18 @@ public struct Option: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// The Mac app a request came from (Claude, Terminal, VS Code, …), so the watch can show it.
+public struct SourceApp: Codable, Sendable, Hashable {
+    public let name: String
+    /// The app's icon as a small PNG.
+    public let icon: Data?
+
+    public init(name: String, icon: Data?) {
+        self.name = name
+        self.icon = icon
+    }
+}
+
 /// A question with options, flowing Mac → watch. Agent proposals, terminal
 /// `watchclaw ask` calls and OpenClaw exec-approvals all become a Prompt.
 public struct Prompt: Codable, Sendable, Hashable, Identifiable {
@@ -35,10 +47,12 @@ public struct Prompt: Codable, Sendable, Hashable, Identifiable {
     public let options: [Option]
     public let risk: Risk
     public let expiresAt: Date
+    /// The app that asked, when the Mac could tell.
+    public let app: SourceApp?
 
     public init(
         id: UUID = UUID(), source: String, title: String, body: String? = nil,
-        options: [Option], risk: Risk = .low, expiresAt: Date
+        options: [Option], risk: Risk = .low, expiresAt: Date, app: SourceApp? = nil
     ) {
         self.id = id
         self.source = source
@@ -47,6 +61,7 @@ public struct Prompt: Codable, Sendable, Hashable, Identifiable {
         self.options = options
         self.risk = risk
         self.expiresAt = expiresAt
+        self.app = app
     }
 }
 
@@ -69,6 +84,8 @@ public enum Message: Codable, Sendable, Equatable {
     case prompt(Prompt)
     case promptClosed(id: UUID, reason: CloseReason)
     case thinking(askId: UUID)
+    /// Whether any agent on the Mac is busy, and in which app. Sent on change and in reply to `sync`.
+    case activity(working: Bool, app: SourceApp?)
     case result(ok: Bool, message: String)
     case error(code: String, message: String)
 }

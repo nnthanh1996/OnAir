@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import SwiftUI
 import UserNotifications
 import WatchClawKit
@@ -34,27 +36,37 @@ struct WatchClawApp: App {
     }
 }
 
+/// One full-bleed color screen at a time: the sent confirmation, the oldest waiting question,
+/// or the connection status. The color says what's going on (see `Mood`).
 struct ContentView: View {
     let model: WatchModel
 
     var body: some View {
-        NavigationStack {
-            List {
-                StatusRow(status: model.status, banner: model.banner)
-                if model.status == .unpaired {
-                    Text("Pair from watchClaw on your Mac.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else if model.prompts.isEmpty {
-                    Text("No pending decisions").foregroundStyle(.secondary)
+        let mood = model.mood
+        ZStack {
+            mood.background.ignoresSafeArea()
+            ClockHider()
+            if let sent = model.justSent {
+                SentScreen(label: sent)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+            } else if let prompt = model.prompts.first {
+                PromptScreen(prompt: prompt, count: model.prompts.count) { option in
+                    Task { await model.choose(option, for: prompt) }
                 }
-                ForEach(model.prompts) { prompt in
-                    PromptCard(prompt: prompt) { option in
-                        Task { await model.choose(option, for: prompt) }
+                .id(prompt.id) // a new question starts with the first option focused
+                .background(Theme.orange.ignoresSafeArea())
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                StatusScreen(mood: mood, app: model.lastApp, title: statusTitle, detail: statusDetail)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if case .connected = model.status { askCap(mood: mood) }
                     }
-                }
+                    .ignoresSafeArea(edges: .bottom)
+                    .transition(.opacity)
             }
-            .navigationTitle("watchClaw")
         }
+        .animation(.easeInOut(duration: 0.35), value: mood)
+        .animation(.easeInOut(duration: 0.35), value: model.prompts.first?.id)
         .task {
             while !Task.isCancelled {
                 model.pruneExpired()
@@ -62,82 +74,42 @@ struct ContentView: View {
             }
         }
     }
-}
 
-struct StatusRow: View {
-    let status: WatchModel.Status
-    let banner: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label(title, systemImage: symbol).foregroundStyle(color)
-            if let banner { Text(banner).font(.footnote).foregroundStyle(.secondary) }
+    /// "Ask your Mac…" as the screen's bottom cap; disabled while the Mac thinks.
+    /// We draw the label; the real field sits on top, practically invisible, so a tap still opens
+    /// watchOS text input without the field's own rounded box and grey placeholder.
+    private func askCap(mood: Mood) -> some View {
+        ZStack {
+            Label("Ask your Mac…", systemImage: "mic.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(mood.foreground.opacity(model.thinking ? 0.4 : 1))
+                .accessibilityHidden(true)
+            AskButton(model: model)
+                .textFieldStyle(.plain)
+                .opacity(0.011)
         }
+        .frame(maxWidth: .infinity, minHeight: 26)
+        .capBackground(mood == .idle ? Theme.orangeCap : Theme.navyCap)
     }
 
-    private var title: String {
-        switch status {
+    private var statusTitle: String {
+        switch model.status {
         case .unpaired: "Not paired"
         case .pairing: "Pairing…"
-        case .connecting: "Connecting…"
-        case .connected(let kind): "Connected · \(kind.rawValue)"
+        case .connecting, .offline: "Not connected"
+        case .connected: model.agentWorking ? "Working…" : "Listening"
+        }
+    }
+
+    /// A hint for the state; while unpaired or pairing, the pairing progress or error instead.
+    /// While connected, a recent result (e.g. what a voice request did), which clears itself.
+    private var statusDetail: String? {
+        switch model.status {
+        case .unpaired: model.banner ?? "Pair from watchClaw on your Mac"
+        case .pairing: model.banner
+        case .connecting: "Reaching your Mac…"
         case .offline(let reason): reason
-        }
-    }
-
-    private var symbol: String {
-        switch status {
-        case .connected: "checkmark.circle.fill"
-        case .unpaired: "link.badge.plus"
-        case .pairing, .connecting: "arrow.triangle.2.circlepath"
-        case .offline: "wifi.slash"
-        }
-    }
-
-    private var color: Color {
-        switch status {
-        case .connected: .green
-        case .offline: .orange
-        default: .secondary
-        }
-    }
-}
-
-struct PromptCard: View {
-    let prompt: Prompt
-    let choose: (Option) -> Void
-    @State private var confirming: Option?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(prompt.title).font(.headline)
-                Spacer()
-                Text(prompt.expiresAt, style: .timer).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            if let body = prompt.body { Text(body).font(.footnote) }
-            Text(prompt.risk == .high ? "\(prompt.source) · high risk" : prompt.source)
-                .font(.caption2).foregroundStyle(prompt.risk == .high ? .red : .secondary)
-            ForEach(Array(prompt.options.enumerated()), id: \.element.id) { index, option in
-                Button(option.label) {
-                    // High-risk prompts need a second, deliberate tap.
-                    if prompt.risk == .high { confirming = option } else { choose(option) }
-                }
-                // An explicit style is essential: with the default style, a tap anywhere in a List
-                // row fires *every* button in it, i.e. all options at once.
-                .buttonStyle(.bordered)
-                .tint(index == 0 ? .accentColor : .gray)
-            }
-        }
-        .padding(.vertical, 4)
-        .confirmationDialog(
-            "Confirm “\(confirming?.label ?? "")”?", isPresented: .constant(confirming != nil), titleVisibility: .visible
-        ) {
-            Button(confirming?.label ?? "", role: .destructive) {
-                if let option = confirming { choose(option) }
-                confirming = nil
-            }
-            Button("Cancel", role: .cancel) { confirming = nil }
+        case .connected: model.banner
         }
     }
 }
@@ -164,5 +136,19 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
 
     func didFailToRegisterForRemoteNotificationsWithError(_ error: Error) {
         // No push token (e.g. no aps-environment entitlement): decisions still arrive while the app is open.
+    }
+}
+
+/// watchOS has no API to hide the clock, but hides it while a VideoPlayer is on screen.
+/// An empty, invisible player gets that side effect.
+private struct ClockHider: View {
+    @State private var player = AVPlayer()
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .opacity(0.001)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .ignoresSafeArea()
     }
 }

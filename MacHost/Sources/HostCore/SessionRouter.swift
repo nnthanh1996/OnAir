@@ -29,24 +29,37 @@ public final class SessionRouter {
 
     private let identity: Identity
     private let hub: PromptHub
+    private let activity: AgentActivity
     private let registry: DeviceRegistry
     private let pairing: Pairing
     private var sessions: [ObjectIdentifier: Session] = [:]
     private var replay = ReplayGuard()
     private var events: Task<Void, Never>?
+    private var activityEvents: Task<Void, Never>?
     /// Handles a device's voice request (`ask`); nil means voice requests are unavailable.
     public var askHandler: (@MainActor (String) async -> (ok: Bool, message: String))?
 
-    public init(identity: Identity, hub: PromptHub, registry: DeviceRegistry, pairing: Pairing) {
+    public init(
+        identity: Identity, hub: PromptHub, activity: AgentActivity = AgentActivity(),
+        registry: DeviceRegistry, pairing: Pairing
+    ) {
         self.identity = identity
         self.hub = hub
+        self.activity = activity
         self.registry = registry
         self.pairing = pairing
     }
 
-    /// Starts pushing prompt changes to authenticated devices.
+    /// Starts pushing prompt and agent-activity changes to authenticated devices.
     public func start() {
         guard events == nil else { return }
+        let activityStream = activity.changes()
+        activityEvents = Task { [weak self] in
+            for await working in activityStream {
+                guard let self else { return }
+                broadcast(.activity(working: working, app: activity.app))
+            }
+        }
         let stream = hub.events()
         events = Task { [weak self] in
             for await event in stream {
@@ -61,6 +74,8 @@ public final class SessionRouter {
     public func stop() {
         events?.cancel()
         events = nil
+        activityEvents?.cancel()
+        activityEvents = nil
         for session in sessions.values { session.channel.close() }
         sessions.removeAll()
     }
@@ -122,6 +137,7 @@ public final class SessionRouter {
         switch envelope.message {
         case .sync:
             for prompt in hub.pending { send(.prompt(prompt), to: session) }
+            send(.activity(working: activity.isWorking, app: activity.app), to: session)
         case .choose(let promptId, let optionId):
             do {
                 let option = try hub.answer(promptId: promptId, optionId: optionId)

@@ -114,11 +114,12 @@ struct AskRequestTests {
 @MainActor
 struct LocalSocketTests {
     let hub = PromptHub()
+    let activity = AgentActivity()
     let path = FileManager.default.temporaryDirectory
         .appending(path: "wc-\(UUID().uuidString.prefix(8))/host.sock").path(percentEncoded: false)
 
     func withServer(_ body: (LocalSocketServer) async throws -> Void) async throws {
-        let server = LocalSocketServer(hub: hub, path: path)
+        let server = LocalSocketServer(hub: hub, activity: activity, path: path)
         try await server.start()
         defer { server.stop() }
         try await body(server)
@@ -170,10 +171,32 @@ struct LocalSocketTests {
         try await withServer { _ in
             let connection = NWConnection(to: .unix(path: path), using: .tcp)
             try await connection.ready()
-            try await connection.sendLine(AskRequest(title: "Deploy?"))
+            try await connection.sendLine(LocalRequest.ask(AskRequest(title: "Deploy?")))
             #expect(await eventually { !hub.pending.isEmpty })
             connection.cancel()
             #expect(await eventually { hub.pending.isEmpty })
+        }
+    }
+
+    @Test func activityReportReachesTheHost() async throws {
+        try await withServer { _ in
+            let path = self.path
+            let ack = try await Task.detached {
+                try await LocalSocketClient.report(ActivityReport(id: "s1", working: true), path: path)
+            }.value
+            #expect(ack.ok)
+            #expect(activity.isWorking)
+        }
+    }
+
+    @Test func activityReportWithoutIdIsRejected() async throws {
+        try await withServer { _ in
+            let path = self.path
+            let ack = try await Task.detached {
+                try await LocalSocketClient.report(ActivityReport(id: "", working: true), path: path)
+            }.value
+            #expect(!ack.ok)
+            #expect(!activity.isWorking)
         }
     }
 
