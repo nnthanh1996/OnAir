@@ -108,9 +108,7 @@ final class Permissions {
     func request(_ item: Item) async {
         switch (item, statuses[item]) {
         case (.speech, .notAsked):
-            _ = await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-            }
+            _ = await Self.requestSpeechAuthorization()
         case (.music, .notAsked), (.music, .unknown):
             // Blocks while the consent dialog is up, so off the main actor.
             _ = await Task.detached { Self.musicStatus(ask: true) }.value
@@ -128,6 +126,14 @@ final class Permissions {
     }
 
     // MARK: System checks
+
+    /// macOS answers on a background queue. Declared nonisolated so the callback isn't tied to
+    /// the main actor (Swift traps when a main-actor closure runs elsewhere).
+    nonisolated private static func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+    }
 
     /// Apple Events consent for Music. Asking launches Music if it isn't running.
     nonisolated private static func musicStatus(ask: Bool) -> Status {
