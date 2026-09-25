@@ -121,13 +121,15 @@ final class WatchModel {
                 connect()
             case .error(_, let message):
                 banner = message
-                status = mac == nil ? .unpaired : .offline("Not connected")
+                status = mac == nil ? .unpaired : .offline(message)
+                connect() // back to the previously paired Mac, if any
             default:
                 throw Frame.Failure.malformed
             }
         } catch {
             banner = "Pairing failed: \(error.localizedDescription)"
-            status = mac == nil ? .unpaired : .offline("Not connected")
+            status = mac == nil ? .unpaired : .offline(banner ?? "Pairing failed")
+            connect() // back to the previously paired Mac, if any
         }
     }
 
@@ -135,7 +137,9 @@ final class WatchModel {
 
     /// Keeps a connection to the paired Mac, reconnecting with backoff, until `disconnect()`.
     func connect() {
-        guard loop == nil, let mac else { return }
+        // Not while pairing: a loop for the previously paired Mac would fail against the new
+        // one and overwrite the pairing status. Pairing reconnects itself when it finishes.
+        guard loop == nil, status != .pairing, let mac else { return }
         loop = Task { [weak self] in
             var delay = Duration.seconds(1)
             while !Task.isCancelled {
