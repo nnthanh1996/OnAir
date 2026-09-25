@@ -14,13 +14,21 @@ public enum AgentBackend: Sendable {
     }
 }
 
-/// Which backend to use, chosen in the menu bar and kept in UserDefaults.
-/// Apple Intelligence is the default; a local OpenAI-compatible server is the alternative.
+/// What handles a voice request: a model that proposes a plan for the watch to approve, or
+/// OpenClaw's own agent (whose commands reach the watch through the approvals bridge).
+public enum Brain: Sendable {
+    case planner(AgentBackend)
+    case openClaw
+}
+
+/// Which brain to use, chosen in the menu bar and kept in UserDefaults.
+/// Apple Intelligence is the default; a local OpenAI-compatible server and OpenClaw are alternatives.
 @MainActor @Observable
 public final class AgentSettings {
     public enum Kind: String, CaseIterable, Sendable {
         case appleIntelligence
         case local
+        case openClaw
     }
 
     public var kind: Kind { didSet { defaults.set(kind.rawValue, forKey: "agent.kind") } }
@@ -55,11 +63,13 @@ public final class AgentSettings {
         }
     }
 
-    /// The configured backend, or why it can't be used.
-    public func backend(transport: LocalLLMBackend.Transport? = nil) throws(Problem) -> AgentBackend {
+    /// The configured brain, or why it can't be used.
+    public func brain(transport: LocalLLMBackend.Transport? = nil) throws(Problem) -> Brain {
         switch kind {
         case .appleIntelligence:
-            return .appleIntelligence
+            return .planner(.appleIntelligence)
+        case .openClaw:
+            return .openClaw
         case .local:
             guard let url = URL(string: baseURL.trimmingCharacters(in: .whitespaces)),
                   ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host(), !host.isEmpty
@@ -67,8 +77,8 @@ public final class AgentSettings {
             guard allowNonLocalServer || Self.isLoopback(host) else { throw .notLocal(host) }
             let model = model.trimmingCharacters(in: .whitespaces)
             guard !model.isEmpty else { throw .noModel }
-            return .local(transport.map { LocalLLMBackend(baseURL: url, model: model, transport: $0) }
-                ?? LocalLLMBackend(baseURL: url, model: model))
+            return .planner(.local(transport.map { LocalLLMBackend(baseURL: url, model: model, transport: $0) }
+                ?? LocalLLMBackend(baseURL: url, model: model)))
         }
     }
 

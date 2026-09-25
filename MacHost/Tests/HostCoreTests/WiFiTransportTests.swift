@@ -54,11 +54,9 @@ final class WiFiTransportTests {
         port = try await transport.start()
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            transport.stop()
-            router.stop()
-        }
+    isolated deinit {
+        transport.stop()
+        router.stop()
     }
 
     func connectedDevice(key: P256.Signing.PrivateKey = P256.Signing.PrivateKey()) async throws -> TestDevice {

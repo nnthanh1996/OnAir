@@ -14,6 +14,9 @@ final class Host {
     private(set) var bluetooth: BLETransport?
     let pushSettings = PushSettings()
     let agentSettings = AgentSettings()
+    let openClawSettings = OpenClawSettings()
+    /// Operator connection to a local OpenClaw gateway (approvals bridge, optional voice brain).
+    private(set) var openClaw: OpenClawGateway?
     private(set) var pushNotifier: PushNotifier?
     @ObservationIgnored private let localSocket: LocalSocketServer
     @ObservationIgnored private var router: SessionRouter?
@@ -43,10 +46,24 @@ final class Host {
             // The backend is read per request, so changing it in the menu applies to the next one.
             let agentSettings = agentSettings
             let agent = Agent(hub: hub, propose: { request, shortcuts in
-                let backend = try await MainActor.run { try agentSettings.backend() }
+                guard case .planner(let backend) = try await MainActor.run(body: { try agentSettings.brain() }) else {
+                    throw AgentSettings.Problem.invalidURL // unreachable: OpenClaw requests are routed below
+                }
                 return try await backend.propose(request, shortcuts: shortcuts)
             })
-            router.askHandler = { await agent.handle($0) }
+            do {
+                openClaw = OpenClawGateway(hub: hub, identity: try OpenClawIdentity.loadOrCreate())
+            } catch {
+                errors.append("Could not create the OpenClaw device key: \(error)")
+            }
+            router.askHandler = { [weak self] text in
+                if agentSettings.kind == .openClaw {
+                    guard let openClaw = self?.openClaw else { return (false, "OpenClaw isn't set up on this Mac") }
+                    return await openClaw.ask(text)
+                }
+                return await agent.handle(text)
+            }
+            applyOpenClawSettings()
             router.start()
             pushNotifier.start()
             bluetooth.start()
@@ -56,6 +73,16 @@ final class Host {
         } catch {
             errors.append("Could not load the Mac's identity from the Keychain: \(error)")
         }
+    }
+
+    /// Connects to (or disconnects from) OpenClaw per the current settings.
+    func applyOpenClawSettings() {
+        guard let openClaw else { return }
+        guard openClawSettings.enabled else { return openClaw.stop() }
+        guard let url = openClawSettings.url() else {
+            return errors.append("OpenClaw gateway URL must be ws://127.0.0.1:<port> (a gateway on this Mac)")
+        }
+        openClaw.start(url: url, token: openClawSettings.token())
     }
 
     func revoke(_ device: Device) {
@@ -95,6 +122,7 @@ struct DebugPanel: View {
             DevicesSection(host: host)
             PushSection(settings: host.pushSettings)
             AgentSection(settings: host.agentSettings)
+            OpenClawSection(host: host)
             Divider()
             if host.hub.pending.isEmpty {
                 Text("No pending prompts").foregroundStyle(.secondary)
@@ -260,6 +288,7 @@ struct AgentSection: View {
                 Picker("Model", selection: $settings.kind) {
                     Text("Apple Intelligence (on-device)").tag(AgentSettings.Kind.appleIntelligence)
                     Text("Local model server").tag(AgentSettings.Kind.local)
+                    Text("OpenClaw agent").tag(AgentSettings.Kind.openClaw)
                 }
                 .labelsHidden()
                 if settings.kind == .local {
@@ -274,17 +303,68 @@ struct AgentSection: View {
             .textFieldStyle(.roundedBorder)
             .padding(.top, 4)
         } label: {
-            Label(settings.kind == .appleIntelligence ? "Voice model: Apple Intelligence" : "Voice model: \(settings.model.isEmpty ? "local" : settings.model)",
-                  systemImage: "waveform")
+            Label(label, systemImage: "waveform")
+        }
+    }
+
+    private var label: String {
+        switch settings.kind {
+        case .appleIntelligence: "Voice model: Apple Intelligence"
+        case .local: "Voice model: \(settings.model.isEmpty ? "local" : settings.model)"
+        case .openClaw: "Voice model: OpenClaw"
         }
     }
 
     private var problem: String? {
         do {
-            _ = try settings.backend()
+            _ = try settings.brain()
             return nil
         } catch {
             return error.localizedDescription
+        }
+    }
+}
+
+/// Local OpenClaw gateway: its exec approvals go to the watch.
+struct OpenClawSection: View {
+    let host: Host
+    @State private var tokenDraft = ""
+
+    var body: some View {
+        @Bindable var settings = host.openClawSettings
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Send OpenClaw approvals to the watch", isOn: $settings.enabled)
+                    .onChange(of: settings.enabled) { host.applyOpenClawSettings() }
+                TextField("Gateway URL", text: $settings.gatewayURL)
+                SecureField(settings.hasToken ? "Token saved (paste to replace)" : "Gateway token (gateway.auth.token)", text: $tokenDraft)
+                HStack {
+                    Button("Save & reconnect") {
+                        if !tokenDraft.isEmpty { try? settings.setToken(tokenDraft) }
+                        tokenDraft = ""
+                        host.applyOpenClawSettings()
+                    }
+                    if settings.hasToken {
+                        Button("Forget token") {
+                            try? settings.setToken("")
+                            host.applyOpenClawSettings()
+                        }
+                    }
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+            .padding(.top, 4)
+        } label: {
+            Label(status, systemImage: "terminal")
+        }
+    }
+
+    private var status: String {
+        switch host.openClaw?.state {
+        case .connected: "OpenClaw: connected"
+        case .connecting: "OpenClaw: connecting…"
+        case .failed(let reason): "OpenClaw: \(reason)"
+        case .off, nil: "OpenClaw: off"
         }
     }
 }
