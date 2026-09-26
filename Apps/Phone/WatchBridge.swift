@@ -53,12 +53,14 @@ final class WatchBridge: NSObject {
             session.transferUserInfo(payload)
             return status = .queued
         }
-        session.sendMessage(payload, replyHandler: { reply in
+        // WatchConnectivity calls these on its own queue. `@Sendable` keeps them from inheriting
+        // this class's main-actor isolation, which Swift checks at runtime (it would trap).
+        session.sendMessage(payload, replyHandler: { @Sendable reply in
             let received = reply["received"] as? Bool ?? false
             Task { @MainActor in self.status = received ? .delivered : .failed("The watch didn't accept the code") }
-        }, errorHandler: { _ in
+        }, errorHandler: { @Sendable _ in
             // Lost reachability mid-send: fall back to the queued transfer.
-            session.transferUserInfo(payload)
+            WCSession.default.transferUserInfo(payload)
             Task { @MainActor in self.status = .queued }
         })
     }
