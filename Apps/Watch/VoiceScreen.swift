@@ -104,7 +104,7 @@ struct VoiceScreen: View {
     @Environment(\.watchTheme) private var theme
 
     var body: some View {
-        let colors = theme.colors.listening
+        let glow = theme.glow(.idle)
         VStack(spacing: 6) {
             HStack {
                 Button {
@@ -113,36 +113,41 @@ struct VoiceScreen: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .bold))
-                        .frame(width: 30, height: 30)
-                        .background(colors.foreground.color.opacity(0.12), in: .circle)
+                        .frame(width: 32, height: 32)
+                        .glassEffect(.clear.tint(.white.opacity(0.12)), in: .circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Cancel")
                 Spacer()
-                Text(timeText).font(.system(size: 13, weight: .semibold).monospacedDigit()).opacity(0.7)
+                Text(timeText).font(.system(size: 11, weight: .semibold).monospacedDigit()).opacity(0.7)
             }
             .padding(.horizontal, 14)
 
             Spacer(minLength: 0)
-            VoiceWave(level: recorder.state == .recording ? recorder.level : 0, color: colors.foreground.color)
-                .frame(height: 76)
+            VoiceWave(level: recorder.state == .recording ? recorder.level : 0, color: .white)
+                .frame(height: 60)
                 .accessibilityHidden(true)
-            Text(title).font(.system(size: 17, weight: .bold))
+            Text(title).font(.system(size: 15, weight: .semibold))
             Text(hint ?? subtitle)
-                .font(.system(size: 12, weight: .medium))
-                .opacity(0.65)
+                .font(.system(size: 11))
+                .opacity(0.6)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .padding(.horizontal, 16)
             Spacer(minLength: 0)
 
-            CapButton(title: "Send", systemImage: "arrow.up", fill: colors.cap.color, foreground: colors.foreground.color) { send() }
-                .disabled(recorder.state != .recording && recorder.state != .finished)
+            Button { send() } label: {
+                Label("Send", systemImage: "arrow.up").font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.glassProminent)
+            .tint(glow)
+            .fixedSize()
+            .disabled(recorder.state != .recording && recorder.state != .finished)
         }
-        .foregroundStyle(colors.foreground.color)
+        .foregroundStyle(.white)
         .padding(.top, 8)
-        .ignoresSafeArea(edges: .bottom)
-        .background(colors.background.color.ignoresSafeArea())
+        .padding(.bottom, 10)
+        .background(Backdrop(glow: glow))
         .task { await recorder.start() }
         .onChange(of: recorder.state) { _, state in
             if state == .finished { send() } // reached the time limit
@@ -162,7 +167,7 @@ struct VoiceScreen: View {
         switch recorder.state {
         case .denied: "Allow the microphone for watchClaw in the Watch app's settings"
         case .failed(let reason): reason
-        default: "Say what you'd like your Mac to do"
+        default: "Tell your Mac what to do"
         }
     }
 

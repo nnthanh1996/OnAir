@@ -31,7 +31,14 @@ final class WatchModel {
 
     private(set) var status: Status { didSet { if status != oldValue { snapshotChanged() } } }
     /// Pending decisions, oldest first.
-    private(set) var prompts: [Prompt] = [] { didSet { if prompts != oldValue { snapshotChanged() } } }
+    private(set) var prompts: [Prompt] = [] {
+        didSet {
+            guard prompts != oldValue else { return }
+            snapshotChanged()
+            // A failed choice is moot once its question is gone (answered elsewhere, expired).
+            if let failed = failedChoice, !prompts.contains(where: { $0.id == failed.prompt.id }) { failedChoice = nil }
+        }
+    }
     /// Short feedback line: result of the last choice, or the last error.
     private(set) var banner: String?
     /// Whether an agent on the Mac is busy (`activity` messages). Only meaningful while connected.
@@ -42,6 +49,13 @@ final class WatchModel {
     private(set) var lastApp: SourceApp?
     /// The option just sent, shown for a moment as confirmation.
     private(set) var justSent: String?
+    /// A choice that couldn't be sent; the "Not sent" screen offers to try it again.
+    private(set) var failedChoice: FailedChoice?
+
+    struct FailedChoice: Equatable {
+        let option: Option
+        let prompt: Prompt
+    }
 
     /// What the screen expresses, derived from the connection and what's happening on the Mac.
     var mood: Mood {
@@ -138,7 +152,7 @@ final class WatchModel {
                 let mac = PairedMac(hosts: info.hosts, port: info.port, macPublicKey: info.macPublicKey)
                 UserDefaults.standard.set(try JSONEncoder().encode(mac), forKey: Self.macDefaultsKey)
                 self.mac = mac
-                banner = "Paired"
+                show("Paired") // clears itself; the status line is enough afterwards
                 // The app may have become active while we waited for approval and started a
                 // loop for the previous Mac; replace it with one for this Mac.
                 disconnect()
@@ -448,9 +462,21 @@ final class WatchModel {
             }
         } catch {
             pendingChoiceEcho = nil
-            show("Not sent: not connected to your Mac")
+            failedChoice = FailedChoice(option: option, prompt: prompt)
             WKInterfaceDevice.current().play(.failure)
         }
+    }
+
+    /// Sends the failed choice again; if it fails again, the "Not sent" screen comes back.
+    func retryFailedChoice() async {
+        guard let failed = failedChoice else { return }
+        failedChoice = nil
+        await choose(failed.option, for: failed.prompt)
+    }
+
+    /// Back to the question, which is still waiting.
+    func dismissFailedChoice() {
+        failedChoice = nil
     }
 
     /// Drops prompts whose deadline passed while no `promptClosed` arrived (e.g. offline).

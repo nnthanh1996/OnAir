@@ -54,43 +54,44 @@ final class ThemeStore {
     }
 }
 
-/// The curved button that closes the bottom of the screen, as in the reference's "확인" cap.
-struct CapButton: View {
-    let title: String
-    var systemImage: String?
-    let fill: Color
-    let foreground: Color
-    let action: () -> Void
+/// The Liquid Glass look: every screen is near-black with a soft glow of the state's color,
+/// so glass surfaces on top have something to refract.
+struct Backdrop: View {
+    let glow: Color
+    /// A second, offset glow (the working screen blends two activity colors).
+    var secondGlow: Color?
 
     var body: some View {
-        Button(action: action) {
-            Label {
-                Text(title)
-            } icon: {
-                if let systemImage { Image(systemName: systemImage) }
+        ZStack {
+            Color(white: 0.04)
+            RadialGradient(colors: [glow, glow.opacity(0)], center: UnitPoint(x: 0.5, y: 0.34), startRadius: 0, endRadius: 190)
+            if let secondGlow {
+                RadialGradient(colors: [secondGlow.opacity(0.8), secondGlow.opacity(0)],
+                               center: UnitPoint(x: 0.75, y: 0.6), startRadius: 0, endRadius: 150)
             }
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(foreground)
-                .frame(maxWidth: .infinity)
-                .capBackground(fill)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .ignoresSafeArea()
     }
 }
 
-extension View {
-    /// Pads the view into a bottom cap: a wide ellipse whose top arc follows the screen's curve.
-    func capBackground(_ fill: Color) -> some View {
-        padding(.top, 6)
-            .padding(.bottom, 8)
-            .background {
-                GeometryReader { proxy in
-                    Ellipse()
-                        .fill(fill)
-                        .frame(width: proxy.size.width * 1.6, height: proxy.size.height * 2.6)
-                        .position(x: proxy.size.width / 2, y: proxy.size.height * 1.3)
-                }
-            }
+extension WatchTheme {
+    /// The glow color behind the screen showing `mood`.
+    func glow(_ mood: Mood) -> Color {
+        switch mood {
+        case .working: colors.activity.dropFirst().first?.color ?? screen(mood).background.color
+        default: screen(mood).background.color
+        }
+    }
+}
+
+/// A glass disc holding the screen's symbol: the app icon, the Mac, a check or a cross.
+struct GlassDisc<Content: View>: View {
+    var size: CGFloat = 76
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .frame(width: size, height: size)
+            .glassEffect(.clear.tint(.white.opacity(0.12)), in: .circle)
     }
 }

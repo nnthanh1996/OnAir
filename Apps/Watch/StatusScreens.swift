@@ -1,140 +1,154 @@
 import SwiftUI
 import WatchClawKit
 
-/// The screen when no question is waiting: the icon of the Mac app we last heard from (inside
-/// the activity dots while it works) and a status line.
+/// The screen when no question is waiting: the icon of the Mac app we last heard from in a
+/// glass disc (circled by activity lights while it works) and a status line.
 struct StatusScreen: View {
     let mood: Mood
     let app: SourceApp?
     let title: String
     let detail: String?
-    @Environment(\.watchTheme) private var theme
 
     var body: some View {
-        let foreground = theme.screen(mood).foreground.color
-        VStack(spacing: 10) {
-            Spacer(minLength: 0)
-            Group {
-                if mood == .working {
-                    WorkingDots(app: app)
-                } else {
-                    Mark(app: mood == .dormant ? nil : app, tint: mood == .dormant ? foreground.opacity(0.35) : foreground,
-                         breathes: mood == .idle)
-                        .opacity(mood == .dormant ? 0.6 : 1)
+        VStack(spacing: 8) {
+            if mood == .working {
+                WorkingOrbit(app: app)
+            } else {
+                GlassDisc {
+                    Mark(app: mood == .dormant ? nil : app, breathes: mood == .idle)
+                        .opacity(mood == .dormant ? 0.45 : 1)
                 }
             }
-            .frame(height: 84)
             Text(title)
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(foreground)
+                .font(.system(size: 15, weight: .semibold))
             if let detail {
                 Text(detail)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(foreground.opacity(0.65))
+                    .font(.system(size: 11))
+                    .opacity(0.6)
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .frame(maxHeight: .infinity)
     }
 }
 
-/// The app's icon, big like the reference's logo screen; it breathes gently while listening.
+/// The app's icon inside the glass disc; it breathes gently while listening.
 private struct Mark: View {
     let app: SourceApp?
-    let tint: Color
     let breathes: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
 
     var body: some View {
         let still = !breathes || reduceMotion || isLuminanceReduced
-        AppIcon(app: app, size: 72, tint: tint)
+        AppIcon(app: app, size: 46, tint: .white)
             .phaseAnimator(still ? [1.0] : [1.0, 1.07]) { mark, scale in
                 mark.scaleEffect(scale)
             } animation: { _ in .easeInOut(duration: 1.4) }
     }
 }
 
-/// A 3×3 grid (like the reference's pattern-lock screen) whose dots light up one after
-/// another, in the theme's activity colors, around the working app's icon.
-private struct WorkingDots: View {
+/// Eight dots around the working app's glass disc; a light travels around them in the theme's
+/// activity colors, leaving a fading tail.
+private struct WorkingOrbit: View {
     let app: SourceApp?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.watchTheme) private var theme
 
-    /// Visiting order: a loop around the edge, so the light travels like a pen stroke.
-    private let path = [0, 1, 2, 5, 8, 7, 6, 3]
-    private var colors: [Color] { theme.colors.activity.map(\.color) }
+    private let dots = 8
+    private let radius: CGFloat = 50
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion || isLuminanceReduced)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate * 5 // steps per second
-            Grid(horizontalSpacing: 16, verticalSpacing: 16) {
-                ForEach(0..<3) { row in
-                    GridRow {
-                        ForEach(0..<3) { column in
-                            dot(row * 3 + column, t: t)
-                        }
-                    }
+            ZStack {
+                ForEach(0..<dots, id: \.self) { index in
+                    dot(index, t: t)
+                        .offset(x: radius * cos(angle(index)), y: radius * sin(angle(index)))
                 }
+                GlassDisc(size: 66) { AppIcon(app: app, size: 38, tint: .white) }
             }
+            .frame(width: radius * 2 + 20, height: radius * 2 + 20)
         }
         .accessibilityLabel("Working")
     }
 
-    @ViewBuilder
-    private func dot(_ index: Int, t: Double) -> some View {
-        if index == 4 {
-            AppIcon(app: app, size: 30, tint: theme.colors.working.foreground.color)
-        } else {
-            travellingDot(index, t: t)
-        }
-    }
+    /// Clockwise from the top.
+    private func angle(_ index: Int) -> CGFloat { CGFloat(index) / CGFloat(dots) * 2 * .pi - .pi / 2 }
 
-    private func travellingDot(_ index: Int, t: Double) -> some View {
+    private func dot(_ index: Int, t: Double) -> some View {
         // How recently the travelling light passed this dot: 1 = now, fading to 0 behind it.
-        let heat: Double = {
-            guard let step = path.firstIndex(of: index) else { return 0 }
-            let behind = (t - Double(step)).truncatingRemainder(dividingBy: Double(path.count))
-            return max(0, 1 - (behind < 0 ? behind + Double(path.count) : behind) / 3)
-        }()
-        let color = colors[Int(t / Double(path.count)) % colors.count]
+        let behind = (t - Double(index)).truncatingRemainder(dividingBy: Double(dots))
+        let heat = max(0, 1 - (behind < 0 ? behind + Double(dots) : behind) / 3)
+        let colors = theme.colors.activity.map(\.color)
+        let color = colors[Int(t / Double(dots)) % max(1, colors.count)]
         return Circle()
-            .fill(heat > 0 ? color.opacity(0.35 + 0.65 * heat) : theme.colors.working.foreground.color.opacity(0.25))
-            .frame(width: 12 + 6 * heat, height: 12 + 6 * heat)
-            .frame(width: 18, height: 18)
+            .fill(heat > 0 ? color.opacity(0.35 + 0.65 * heat) : Color.white.opacity(0.2))
+            .frame(width: 8 + 4 * heat, height: 8 + 4 * heat)
     }
 }
 
-/// Confirmation after a choice: a check that draws itself, and what was sent.
+/// Confirmation after a choice: a check that draws itself in a glass disc, and what was sent.
 struct SentScreen: View {
     let label: String
     @State private var drawn = 0.0
-    @Environment(\.watchTheme) private var theme
 
     var body: some View {
-        let foreground = theme.colors.sent.foreground.color
-        VStack(spacing: 12) {
-            Spacer(minLength: 0)
-            CheckShape()
-                .trim(from: 0, to: drawn)
-                .stroke(foreground, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
-                .frame(width: 70, height: 50)
-            Text("Sent")
-                .font(.system(size: 17, weight: .bold))
-            Text(label)
-                .font(.system(size: 13, weight: .medium))
-                .opacity(0.75)
-                .lineLimit(2)
-            Spacer(minLength: 0)
+        VStack(spacing: 8) {
+            GlassDisc {
+                CheckShape()
+                    .trim(from: 0, to: drawn)
+                    .stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                    .frame(width: 32, height: 23)
+            }
+            Text("Sent").font(.system(size: 15, weight: .semibold))
+            Text(label).font(.system(size: 11)).opacity(0.6).lineLimit(2)
         }
-        .foregroundStyle(foreground)
-        .padding(.horizontal, 16)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .frame(maxHeight: .infinity)
         .onAppear { withAnimation(.easeOut(duration: 0.45)) { drawn = 1 } }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A choice that didn't reach the Mac. The question is still waiting, so this says so and
+/// offers to send the same choice again; tapping elsewhere goes back to the question.
+struct NotSentScreen: View {
+    let label: String
+    let retry: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Spacer(minLength: 0)
+            GlassDisc {
+                Image(systemName: "xmark").font(.system(size: 28, weight: .semibold))
+            }
+            Text("Not sent").font(.system(size: 15, weight: .semibold))
+            Text("Your Mac isn't reachable. “\(label)” is still waiting.")
+                .font(.system(size: 11))
+                .opacity(0.6)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(action: retry) {
+                Label("Try again", systemImage: "arrow.clockwise").font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.glassProminent)
+            .tint(.red)
+            .fixedSize()
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: dismiss)
+        .accessibilityAction(named: "Back to the question", dismiss)
     }
 }
 

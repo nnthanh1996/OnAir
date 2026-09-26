@@ -43,8 +43,9 @@ struct WatchClawApp: App {
     }
 }
 
-/// One full-bleed color screen at a time: the sent confirmation, the oldest waiting question,
-/// or the connection status. The color says what's going on (see `Mood`).
+/// One screen at a time, in the Liquid Glass look: a failed choice, the sent confirmation, the
+/// waiting questions (one page each), or the connection status. The glow behind says what's
+/// going on (see `Mood`).
 struct ContentView: View {
     let model: WatchModel
     @Environment(\.watchTheme) private var theme
@@ -53,31 +54,35 @@ struct ContentView: View {
     var body: some View {
         let mood = model.mood
         ZStack {
-            theme.screen(mood).background.color.ignoresSafeArea()
+            backdrop(mood: mood)
             ClockHider()
-            if let sent = model.justSent {
+            if let failed = model.failedChoice {
+                NotSentScreen(label: failed.option.label,
+                              retry: { Task { await model.retryFailedChoice() } },
+                              dismiss: model.dismissFailedChoice)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+            } else if let sent = model.justSent {
                 SentScreen(label: sent)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
-            } else if let prompt = model.prompts.first {
-                PromptScreen(prompt: prompt, count: model.prompts.count) { option in
+            } else if !model.prompts.isEmpty {
+                PromptPager(prompts: model.prompts) { option, prompt in
                     Task { await model.choose(option, for: prompt) }
                 }
-                .id(prompt.id) // a new question starts with the first option focused
-                .background(theme.colors.question.background.color.ignoresSafeArea())
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
-                StatusScreen(mood: mood, app: model.lastApp, title: statusTitle, detail: statusDetail)
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if case .connected = model.status { askCap(mood: mood) }
-                    }
-                    .ignoresSafeArea(edges: .bottom)
-                    .transition(.opacity)
+                VStack(spacing: 0) {
+                    StatusScreen(mood: mood, app: model.lastApp, title: statusTitle, detail: statusDetail)
+                    if case .connected = model.status { askButton }
+                }
+                .padding(.bottom, 10)
+                .transition(.opacity)
             }
         }
         .fullScreenCover(isPresented: $askingByVoice) {
             VoiceScreen(model: model) { askingByVoice = false }
         }
         .animation(.easeInOut(duration: 0.35), value: mood)
+        .animation(.easeInOut(duration: 0.3), value: model.failedChoice)
         .animation(.easeInOut(duration: 0.35), value: model.prompts.first?.id)
         .task {
             while !Task.isCancelled {
@@ -87,12 +92,28 @@ struct ContentView: View {
         }
     }
 
-    /// "Ask your Mac…" as the screen's bottom cap; opens the voice screen. Disabled while the Mac thinks.
-    private func askCap(mood: Mood) -> some View {
-        let colors = theme.screen(mood)
-        return CapButton(title: model.thinking ? "Thinking…" : "Ask your Mac…", systemImage: "mic.fill",
-                         fill: colors.cap.color, foreground: colors.foreground.color) { askingByVoice = true }
-            .disabled(model.thinking)
+    /// The dark glass-friendly backdrop, glowing in the color of what's on screen.
+    @ViewBuilder
+    private func backdrop(mood: Mood) -> some View {
+        if model.failedChoice != nil {
+            Backdrop(glow: .red)
+        } else if mood == .working && model.justSent == nil && model.prompts.isEmpty {
+            Backdrop(glow: theme.glow(.working), secondGlow: theme.colors.activity.dropFirst(2).first?.color)
+        } else {
+            Backdrop(glow: theme.glow(mood))
+        }
+    }
+
+    /// "Ask your Mac…" as a glass button; opens the voice screen. Disabled while the Mac thinks.
+    private var askButton: some View {
+        Button { askingByVoice = true } label: {
+            Label(model.thinking ? "Thinking…" : "Ask your Mac…", systemImage: "mic.fill")
+                .font(.system(size: 13, weight: .semibold))
+        }
+        .buttonStyle(.glass)
+        .fixedSize()
+        .foregroundStyle(.white)
+        .disabled(model.thinking)
     }
 
     private var statusTitle: String {
