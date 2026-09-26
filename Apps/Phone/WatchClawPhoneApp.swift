@@ -17,7 +17,7 @@ struct WatchClawPhoneApp: App {
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
-                PairTab(bridge: bridge)
+                PairTab(bridge: bridge, theme: library.selected)
                     .tabItem { Label("Watch", systemImage: "applewatch.radiowaves.left.and.right") }
                     .tag(Tab.pair)
                 ThemesView(library: library)
@@ -25,6 +25,7 @@ struct WatchClawPhoneApp: App {
                     .tag(Tab.themes)
             }
             .tint(.orange)
+            .preferredColorScheme(.dark) // the Liquid Glass look is built on dark, like the watch
             .task {
                 library.onSelect = { bridge.sendTheme($0) }
                 bridge.activate()
@@ -62,48 +63,49 @@ struct WatchClawPhoneApp: App {
     }
 }
 
+/// How to pair: the watch in a glass disc, the three steps on a glass card, and the two ways
+/// to hand the Mac's pairing code to the watch. The latest attempt's status shows under the steps.
 struct PairingView: View {
     let bridge: WatchBridge
     @State private var scanning = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                Image(systemName: "applewatch.radiowaves.left.and.right")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.orange)
-                    .padding(.top, 32)
+            ScrollView {
+                VStack(spacing: 20) {
+                    Image(systemName: "applewatch")
+                        .font(.system(size: 50, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 116, height: 116)
+                        .glassEffect(.clear.tint(.white.opacity(0.12)), in: .circle)
+                        .padding(.top, 24)
 
-                VStack(spacing: 8) {
-                    Text("Pair your Apple Watch with your Mac").font(.title2.bold())
-                    Text("On your Mac, click the watchClaw menu-bar icon, then **Pair a device…**, and scan the code it shows.")
-                        .foregroundStyle(.secondary)
-                }
-                .multilineTextAlignment(.center)
-
-                VStack(spacing: 12) {
-                    Button {
-                        scanning = true
-                    } label: {
-                        Label("Scan the QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+                    VStack(spacing: 8) {
+                        Text("Pair your Apple Watch").font(.title.bold())
+                        Text("Connect it to watchClaw on your Mac. You approve the pairing there.")
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!QRScanner.isAvailable)
+                    .multilineTextAlignment(.center)
 
-                    Button {
-                        bridge.send(UIPasteboard.general.string ?? "")
-                    } label: {
-                        Label("Paste a pairing link", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
+                    VStack(spacing: 0) {
+                        step(1, "Open watchClaw on your Mac")
+                        Divider().padding(.leading, 54)
+                        step(2, "Click **Pair a device…** in the menu bar")
+                        Divider().padding(.leading, 54)
+                        step(3, "Scan the code it shows")
                     }
-                    .buttonStyle(.bordered)
-                }
-                .controlSize(.large)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
 
-                StatusView(status: bridge.status)
-                Spacer()
+                    StatusView(status: bridge.status)
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 24)
             }
-            .padding(.horizontal, 24)
-            .tint(.orange)
+            .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom) { actions }
+            .background(Backdrop(glow: .orange))
             .sheet(isPresented: $scanning) {
                 QRScanner { link in
                     scanning = false
@@ -113,8 +115,45 @@ struct PairingView: View {
             }
         }
     }
+
+    private func step(_ number: Int, _ text: LocalizedStringKey) -> some View {
+        HStack(spacing: 14) {
+            Text("\(number)")
+                .font(.subheadline.bold())
+                .foregroundStyle(.orange)
+                .frame(width: 26, height: 26)
+                .background(.orange.opacity(0.22), in: .circle)
+            Text(text)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+    }
+
+    private var actions: some View {
+        VStack(spacing: 12) {
+            Button {
+                scanning = true
+            } label: {
+                Label("Scan the QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .disabled(!QRScanner.isAvailable)
+
+            Button {
+                bridge.send(UIPasteboard.general.string ?? "")
+            } label: {
+                Label("Paste a pairing link", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+        }
+        .controlSize(.large)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
+    }
 }
 
+/// The latest pairing attempt, as a glass card with a colored symbol.
 private struct StatusView: View {
     let status: WatchBridge.Status
 
@@ -123,7 +162,7 @@ private struct StatusView: View {
         case .idle:
             EmptyView()
         case .sending:
-            ProgressView("Sending to your watch…")
+            ProgressView("Sending to your watch…").frame(maxWidth: .infinity).glassCard()
         case .delivered:
             message("checkmark.circle.fill", .green, Text("Sent to your watch. Now click **Approve** on your Mac."))
         case .queued:
@@ -136,8 +175,6 @@ private struct StatusView: View {
     private func message(_ symbol: String, _ color: Color, _ text: Text) -> some View {
         Label { text } icon: { Image(systemName: symbol).foregroundStyle(color) }
             .font(.callout)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
-            .background(.quaternary, in: .rect(cornerRadius: 12))
+            .glassCard()
     }
 }
