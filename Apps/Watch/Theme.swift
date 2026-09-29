@@ -26,16 +26,26 @@ extension WatchTheme {
     }
 }
 
-/// The theme this watch uses, chosen in the iPhone app and kept here so the watch keeps its
-/// look without the phone. Only validated themes are stored.
+/// The theme this watch uses, and the themes it can switch to. The iPhone app sends its choice
+/// and its installed themes; choosing here tells the phone, so both devices use one theme.
+/// Only validated themes are stored, so the watch keeps its look without the phone.
 @MainActor @Observable
 final class ThemeStore {
     private(set) var theme: WatchTheme
+    /// Themes installed on the iPhone, offered next to the built-in ones.
+    private(set) var installed: [WatchTheme]
+    /// Called with the theme id the user picked on the watch, to tell the phone.
+    @ObservationIgnored var onChoose: ((String) -> Void)?
 
     private static let key = "theme"
+    private static let installedKey = "themes.installed"
+
+    var available: [WatchTheme] { WatchTheme.builtIns + installed }
 
     init() {
         theme = UserDefaults.standard.data(forKey: Self.key).flatMap { try? WatchTheme.load($0) } ?? .classic
+        installed = (UserDefaults.standard.array(forKey: Self.installedKey) as? [Data] ?? [])
+            .compactMap { try? WatchTheme.load($0) }
         #if DEBUG
         // Preview a built-in theme without the phone:
         //   xcrun simctl launch <watch> com.alannguyen.watchclaw.watch -themePreview watchclaw.midnight
@@ -51,6 +61,20 @@ final class ThemeStore {
         guard let theme = try? WatchTheme.load(data) else { return }
         self.theme = theme
         UserDefaults.standard.set(data, forKey: Self.key)
+    }
+
+    /// Stores the phone's installed themes (file data each); invalid ones are skipped.
+    func setInstalled(_ files: [Data]) {
+        let valid = files.filter { (try? WatchTheme.load($0)) != nil }
+        installed = valid.compactMap { try? WatchTheme.load($0) }
+        UserDefaults.standard.set(valid, forKey: Self.installedKey)
+    }
+
+    /// The user picked a theme on the watch: use it here and tell the phone.
+    func choose(_ theme: WatchTheme) {
+        guard theme.id != self.theme.id, let data = try? theme.fileData() else { return }
+        apply(data)
+        onChoose?(theme.id)
     }
 }
 
@@ -75,11 +99,12 @@ struct Backdrop: View {
 }
 
 extension WatchTheme {
-    /// The glow color behind the screen showing `mood`.
+    /// The glow color behind the screen showing `mood` (the accent when that screen's color is
+    /// too dark to glow, e.g. Midnight's listening screen).
     func glow(_ mood: Mood) -> Color {
         switch mood {
-        case .working: colors.activity.dropFirst().first?.color ?? screen(mood).background.color
-        default: screen(mood).background.color
+        case .working: colors.activity.dropFirst().first?.color ?? glow(from: screen(mood).background)
+        default: glow(from: screen(mood).background)
         }
     }
 }

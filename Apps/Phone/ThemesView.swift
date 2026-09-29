@@ -25,7 +25,7 @@ struct ThemesView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
-            .background(Backdrop(glow: library.selected.phoneGlow.opacity(0.8), center: UnitPoint(x: 0.85, y: 0.05)))
+            .background(Backdrop(glow: library.selected.accent.opacity(0.8), center: UnitPoint(x: 0.85, y: 0.05)))
             .navigationTitle("Themes")
             .toolbar {
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
@@ -50,7 +50,7 @@ struct ThemesView: View {
                 HStack(spacing: 6) {
                     Text(theme.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                     if selected {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.orange)
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent)
                     }
                 }
                 Text("\(theme.font.rawValue.capitalized) · \(theme.icons.mac.rawValue.capitalized)")
@@ -59,9 +59,9 @@ struct ThemesView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .padding(.horizontal, 10)
-            .glassEffect(selected ? .regular.tint(.orange.opacity(0.15)) : .regular, in: .rect(cornerRadius: 24))
+            .glassEffect(selected ? .regular.tint(theme.accent.opacity(0.15)) : .regular, in: .rect(cornerRadius: 24))
             .overlay {
-                if selected { RoundedRectangle(cornerRadius: 24).strokeBorder(.orange, lineWidth: 2) }
+                if selected { RoundedRectangle(cornerRadius: 24).strokeBorder(theme.accent, lineWidth: 2) }
             }
         }
         .buttonStyle(.plain)

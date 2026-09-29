@@ -11,6 +11,10 @@ final class PhoneLink: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let pairURLKey = "pairURL"
     /// Application-context key holding the chosen theme's file data.
     static let themeKey = "theme"
+    /// Application-context key holding the phone's installed themes (array of file data).
+    static let themesKey = "themes"
+    /// UserInfo key for a theme id chosen on the watch, sent back to the phone.
+    static let themeIDKey = "themeID"
 
     /// Set on the main actor before `activate()`; only read there.
     @MainActor weak var model: WatchModel?
@@ -50,6 +54,22 @@ final class PhoneLink: NSObject, WCSessionDelegate, @unchecked Sendable {
         try? session.updateApplicationContext([WatchSnapshot.contextKey: data])
     }
 
+    /// Tells the phone the user picked a theme on the watch, so it switches too. Sent live when
+    /// the phone app is reachable (instant); queued otherwise, so it still arrives.
+    @MainActor
+    func sendChosenTheme(_ id: String) {
+        let session = WCSession.default
+        guard session.activationState == .activated else { return }
+        let payload = [Self.themeIDKey: id]
+        if session.isReachable {
+            session.sendMessage(payload, replyHandler: nil, errorHandler: { @Sendable _ in
+                WCSession.default.transferUserInfo(payload)
+            })
+        } else {
+            session.transferUserInfo(payload)
+        }
+    }
+
     private func deliver(_ payload: [String: Any]) -> Bool {
         guard let link = payload[Self.pairURLKey] as? String, let url = URL(string: link) else { return false }
         Task { @MainActor in await self.model?.pair(with: url) }
@@ -66,19 +86,29 @@ final class PhoneLink: NSObject, WCSessionDelegate, @unchecked Sendable {
         _ = deliver(userInfo)
     }
 
-    /// The phone publishes the chosen theme as application context: only the latest value is
-    /// kept, and it arrives even if this app wasn't running when it was chosen.
+    /// The phone publishes the chosen theme, and its installed themes, as application context:
+    /// only the latest value is kept, and it arrives even if this app wasn't running.
     func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
-        guard let data = context[Self.themeKey] as? Data else { return }
-        Task { @MainActor in self.themes?.apply(data) }
+        let themeData = context[Self.themeKey] as? Data
+        let libraryFiles = context[Self.themesKey] as? [Data]
+        Task { @MainActor in
+            if let libraryFiles { self.themes?.setInstalled(libraryFiles) }
+            if let themeData { self.themes?.apply(themeData) }
+        }
+    }
+
+    @MainActor
+    private func applyContext(_ context: [String: Any]) {
+        if let files = context[Self.themesKey] as? [Data] { themes?.setInstalled(files) }
+        if let data = context[Self.themeKey] as? Data { themes?.apply(data) }
     }
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         guard activationState == .activated else { return }
         Task { @MainActor in
             self.sendLatest() // anything that changed before activation finished
-            // A theme chosen while this app was closed may be waiting in the received context.
-            if let data = WCSession.default.receivedApplicationContext[Self.themeKey] as? Data { self.themes?.apply(data) }
+            // A theme (or library) chosen while this app was closed may be waiting in the received context.
+            self.applyContext(WCSession.default.receivedApplicationContext)
         }
     }
 }

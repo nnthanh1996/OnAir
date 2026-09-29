@@ -4,8 +4,8 @@ import WatchClawKit
 /// The Watch tab: the pairing screen while the watch has no Mac, otherwise the watch's status.
 struct PairTab: View {
     let bridge: WatchBridge
-    /// The theme the watch uses, for the live watch picture.
-    let theme: WatchTheme
+    /// The theme both devices use, for the live watch picture and the glow.
+    @Environment(\.watchTheme) private var theme
     @State private var pairingAnotherMac = false
 
     var body: some View {
@@ -82,7 +82,7 @@ struct WatchStatusView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 8)
             }
-            .background(Backdrop(glow: theme.phoneGlow, center: UnitPoint(x: 0.15, y: 0.05)))
+            .background(Backdrop(glow: theme.accent, center: UnitPoint(x: 0.15, y: 0.05)))
             .navigationTitle("Your Watch")
         }
     }
@@ -139,13 +139,14 @@ private struct ConnectionRow: View {
 /// and the time left.
 private struct QuestionRow: View {
     let question: WatchSnapshot.PendingQuestion
+    @Environment(\.watchTheme) private var theme
 
     var body: some View {
         HStack(spacing: 12) {
             Text(question.from.prefix(1).uppercased())
                 .font(.headline)
                 .frame(width: 34, height: 34)
-                .glassEffect(.regular.tint(.orange.opacity(0.5)), in: .rect(cornerRadius: 9))
+                .glassEffect(.regular.tint(theme.accent.opacity(0.5)), in: .rect(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 3) {
                 Text(question.title).font(.body.weight(.semibold)).lineLimit(2)
                 HStack(spacing: 6) {

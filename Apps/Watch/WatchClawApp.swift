@@ -15,13 +15,14 @@ struct WatchClawApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(model: model)
+            ContentView(model: model, themes: themes)
                 .environment(\.watchTheme, themes.theme)
                 .fontDesign(themes.theme.font.design)
                 .task {
                     appDelegate.model = model
                     phoneLink.model = model
                     phoneLink.themes = themes
+                    themes.onChoose = { [phoneLink] id in phoneLink.sendChosenTheme(id) }
                     phoneLink.activate()
                     #if DEBUG
                     // Pairing without the iPhone app (e.g. a lone watch simulator):
@@ -48,8 +49,10 @@ struct WatchClawApp: App {
 /// going on (see `Mood`).
 struct ContentView: View {
     let model: WatchModel
+    let themes: ThemeStore
     @Environment(\.watchTheme) private var theme
     @State private var askingByVoice = false
+    @State private var pickingTheme = false
 
     var body: some View {
         let mood = model.mood
@@ -72,6 +75,9 @@ struct ContentView: View {
             } else {
                 VStack(spacing: 0) {
                     StatusScreen(mood: mood, app: model.lastApp, title: statusTitle, detail: statusDetail)
+                        .contentShape(Rectangle())
+                        .onLongPressGesture { pickingTheme = true }
+                        .accessibilityAction(named: "Themes") { pickingTheme = true }
                     if case .connected = model.status { askButton }
                 }
                 .padding(.bottom, 10)
@@ -80,6 +86,9 @@ struct ContentView: View {
         }
         .fullScreenCover(isPresented: $askingByVoice) {
             VoiceScreen(model: model) { askingByVoice = false }
+        }
+        .fullScreenCover(isPresented: $pickingTheme) {
+            ThemesPicker(themes: themes) { pickingTheme = false }
         }
         .animation(.easeInOut(duration: 0.35), value: mood)
         .animation(.easeInOut(duration: 0.3), value: model.failedChoice)

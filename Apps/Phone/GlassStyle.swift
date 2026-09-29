@@ -35,7 +35,7 @@ struct MiniWatch: View {
     var glow: Color?
 
     var body: some View {
-        let glow = glow ?? theme.phoneGlow
+        let glow = glow ?? theme.accent
         RoundedRectangle(cornerRadius: 22, style: .continuous)
             .fill(Color(white: 0.04))
             .overlay(RadialGradient(colors: [glow, glow.opacity(0)], center: UnitPoint(x: 0.5, y: 0.36),
@@ -58,15 +58,5 @@ struct MiniWatch: View {
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 1.5))
             .frame(width: 76, height: 90)
             .accessibilityHidden(true)
-    }
-}
-
-extension WatchTheme {
-    /// The glow the watch shows while listening: the theme's listening color, or its first
-    /// activity color when the listening screen is itself dark (e.g. Midnight, Terminal).
-    var phoneGlow: Color {
-        let listening = colors.listening.background
-        let isDark = (listening.red + listening.green + listening.blue) / 3 < 0.15
-        return (isDark ? colors.activity.first ?? listening : listening).color
     }
 }

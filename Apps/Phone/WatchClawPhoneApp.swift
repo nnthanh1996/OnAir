@@ -17,20 +17,26 @@ struct WatchClawPhoneApp: App {
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
-                PairTab(bridge: bridge, theme: library.selected)
+                PairTab(bridge: bridge)
                     .tabItem { Label("Watch", systemImage: "applewatch.radiowaves.left.and.right") }
                     .tag(Tab.pair)
                 ThemesView(library: library)
                     .tabItem { Label("Themes", systemImage: "paintpalette") }
                     .tag(Tab.themes)
             }
-            .tint(.orange)
+            // One theme for both devices: the one chosen here styles the watch and this app.
+            .environment(\.watchTheme, library.selected)
+            .tint(library.selected.accent)
+            .fontDesign(library.selected.font.design)
             .preferredColorScheme(.dark) // the Liquid Glass look is built on dark, like the watch
             .task {
                 library.onSelect = { bridge.sendTheme($0) }
+                bridge.onThemeChosen = { library.select($0) } // the watch's own picker chose one
                 bridge.activate()
                 bridge.sendTheme(library.selected)
+                bridge.sendLibrary(library.all)
             }
+            .onChange(of: library.installed) { _, _ in bridge.sendLibrary(library.all) }
             .onOpenURL(perform: open)
             .alert("Couldn't install theme", isPresented: .constant(themeProblem != nil)) {
                 Button("OK") { themeProblem = nil }
@@ -68,6 +74,7 @@ struct WatchClawPhoneApp: App {
 struct PairingView: View {
     let bridge: WatchBridge
     @State private var scanning = false
+    @Environment(\.watchTheme) private var theme
 
     var body: some View {
         NavigationStack {
@@ -105,7 +112,7 @@ struct PairingView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .safeAreaInset(edge: .bottom) { actions }
-            .background(Backdrop(glow: .orange))
+            .background(Backdrop(glow: theme.accent))
             .sheet(isPresented: $scanning) {
                 QRScanner { link in
                     scanning = false
@@ -120,9 +127,9 @@ struct PairingView: View {
         HStack(spacing: 14) {
             Text("\(number)")
                 .font(.subheadline.bold())
-                .foregroundStyle(.orange)
+                .foregroundStyle(theme.accent)
                 .frame(width: 26, height: 26)
-                .background(.orange.opacity(0.22), in: .circle)
+                .background(theme.accent.opacity(0.22), in: .circle)
             Text(text)
             Spacer(minLength: 0)
         }
@@ -136,6 +143,7 @@ struct PairingView: View {
                 scanning = true
             } label: {
                 Label("Scan the QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+                    .foregroundStyle(theme.onAccent)
             }
             .buttonStyle(.glassProminent)
             .disabled(!QRScanner.isAvailable)

@@ -24,6 +24,10 @@ final class WatchBridge: NSObject {
     private(set) var watchAppOpen = false
     /// File data of the theme the watch should use; re-sent once the session is up.
     @ObservationIgnored private var themeData: Data?
+    /// File data of every installed theme, offered on the watch's own picker.
+    @ObservationIgnored private var libraryData: [Data] = []
+    /// Called with a theme id the user picked on the watch, so this app can follow.
+    @ObservationIgnored var onThemeChosen: ((String) -> Void)?
 
     func activate() {
         guard WCSession.isSupported() else { return status = .failed("This iPhone can't talk to an Apple Watch") }
@@ -74,17 +78,23 @@ extension WatchBridge {
         watchAppOpen = WCSession.default.isReachable
     }
 
-    /// Publishes `theme` to the watch as application context: only the latest value is kept
-    /// and watchOS delivers it even if the watch app is closed.
+    /// Publishes `theme` (and the current library) to the watch as application context: only
+    /// the latest value is kept, and watchOS delivers it even if the watch app is closed.
     func sendTheme(_ theme: WatchTheme) {
         themeData = try? theme.fileData()
+        publishTheme()
+    }
+
+    /// Publishes the installed themes so the watch's own picker can offer them too.
+    func sendLibrary(_ themes: [WatchTheme]) {
+        libraryData = themes.compactMap { try? $0.fileData() }
         publishTheme()
     }
 
     fileprivate func publishTheme() {
         let session = WCSession.default
         guard let themeData, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
-        try? session.updateApplicationContext(["theme": themeData])
+        try? session.updateApplicationContext(["theme": themeData, "themes": libraryData])
     }
 }
 
@@ -102,6 +112,23 @@ extension WatchBridge: WCSessionDelegate {
             if let data, let snapshot = try? WatchSnapshot.decode(data) { self.watch = snapshot }
             self.watchAppOpen = WCSession.default.isReachable
         }
+    }
+
+    /// The watch's own picker chose a theme: follow it here too. The phone re-publishes the
+    /// (now-changed) selection, so the watch's context stays in sync with what it just picked.
+    /// Sent live (`didReceiveMessage`) when this app is reachable, queued (`didReceiveUserInfo`)
+    /// otherwise.
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        applyThemeChoice(message)
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        applyThemeChoice(userInfo)
+    }
+
+    private nonisolated func applyThemeChoice(_ payload: [String: Any]) {
+        guard let id = payload["themeID"] as? String else { return }
+        Task { @MainActor in self.onThemeChosen?(id) }
     }
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
