@@ -69,7 +69,7 @@ struct SettingsView: View {
                 case .watches: WatchesPane(host: host)
                 case .voice: VoicePane(settings: host.agentSettings)
                 case .openClaw: OpenClawPane(host: host)
-                case .notifications: NotificationsPane(settings: host.pushSettings)
+                case .notifications: NotificationsPane(host: host, settings: host.pushSettings)
                 case .permissions: PermissionsPane(permissions: host.permissions)
                 case .about: AboutPane(host: host)
                 }
@@ -90,7 +90,7 @@ private struct WatchesPane: View {
                 DevicesList(host: host)
             }
             Section {
-                if let pairing = host.pairing { PairingCard(pairing: pairing) }
+                HostPairingCard(host: host)
             } footer: {
                 Text("Scan the code with watchClaw on your iPhone, then approve the watch here on the Mac.")
             }
@@ -163,14 +163,22 @@ private struct OpenClawPane: View {
                     Spacer()
                     if settings.hasToken {
                         Button("Forget Token") {
-                            try? settings.setToken("")
-                            host.applyOpenClawSettings()
+                            Task {
+                                guard await host.unlock() else { return }
+                                try? await settings.setToken("")
+                                host.applyOpenClawSettings()
+                            }
                         }
                     }
                     Button("Save & Reconnect") {
-                        if !tokenDraft.isEmpty { try? settings.setToken(tokenDraft) }
+                        let token = tokenDraft
                         tokenDraft = ""
-                        host.applyOpenClawSettings()
+                        Task {
+                            // The token is kept in the Keychain, and the gateway needs this Mac's keys.
+                            guard await host.unlock() else { return }
+                            if !token.isEmpty { try? await settings.setToken(token) }
+                            host.applyOpenClawSettings()
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -189,6 +197,7 @@ private struct OpenClawPane: View {
 }
 
 private struct NotificationsPane: View {
+    let host: Host
     @Bindable var settings: PushSettings
     @State private var importError: String?
 
@@ -227,11 +236,17 @@ private struct NotificationsPane: View {
         panel.allowedContentTypes = [.init(filenameExtension: "p8") ?? .data]
         panel.message = "Choose the APNs key (AuthKey_XXXXXXXXXX.p8) from your Apple Developer account"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try settings.importKey(from: url)
-            importError = nil
-        } catch {
-            importError = "Not a valid APNs key: \(error.localizedDescription)"
+        Task {
+            guard await host.unlock() else {
+                importError = "watchClaw needs Keychain access to save the key"
+                return
+            }
+            do {
+                try await settings.importKey(from: url)
+                importError = nil
+            } catch {
+                importError = "Not a valid APNs key: \(error.localizedDescription)"
+            }
         }
     }
 }
@@ -335,8 +350,9 @@ private struct PermissionsPane: View {
             }
             Spacer()
             statusView(status)
-            if status != .allowed {
-                Button(status == .notAsked || item == .music ? "Allow…" : "Open Settings…") {
+            // The Keychain is asked through its own dialog (never System Settings); not while it's up.
+            if status != .allowed, !(item == .keychain && permissions.keychainWaiting) {
+                Button(status == .notAsked || item == .music || item == .keychain ? "Allow…" : "Open Settings…") {
                     Task { await permissions.request(item) }
                 }
             }

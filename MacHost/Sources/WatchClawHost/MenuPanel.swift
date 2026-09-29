@@ -27,9 +27,7 @@ struct MenuPanel: View {
                 }
             }
 
-            if let pairing = host.pairing {
-                PairingCard(pairing: pairing)
-            }
+            HostPairingCard(host: host)
 
             DevicesList(host: host, compact: true)
 
@@ -146,6 +144,49 @@ struct DevicesList: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+/// Pairing, which first needs this Mac's key from the Keychain. The Keychain is read the
+/// first time it's needed, so macOS asks for access here, when you pair, and says what to do.
+struct HostPairingCard: View {
+    let host: Host
+
+    var body: some View {
+        if let pairing = host.pairing {
+            PairingCard(pairing: pairing)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                switch host.keychain {
+                case .waiting:
+                    Label {
+                        Text("Waiting for Keychain access. In the macOS dialog, enter your password and click **Always Allow**.")
+                    } icon: {
+                        ProgressView().controlSize(.small)
+                    }
+                    .font(.callout)
+                case .failed(let reason):
+                    Label(reason, systemImage: "key.slash")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    pairButton
+                case .notNeeded, .allowed:
+                    pairButton
+                }
+            }
+        }
+    }
+
+    private var pairButton: some View {
+        Button {
+            Task { await host.beginPairing() }
+        } label: {
+            Label("Pair a device…", systemImage: "plus.circle.fill").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(.orange)
+        .controlSize(.large)
     }
 }
 

@@ -54,38 +54,14 @@ public struct Identity: Sendable {
         return identity
     }
 
-    // MARK: Keychain persistence
+    // MARK: Persistence
 
-    private static let service = "watchClaw.host.identity"
-
-    /// Loads the key from the Keychain, creating and storing one on first launch.
-    public static func loadOrCreate() throws -> Identity {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: "p256",
-            kSecReturnData: true,
-        ]
-        var item: CFTypeRef?
-        switch SecItemCopyMatching(query as CFDictionary, &item) {
-        case errSecSuccess:
-            guard let data = item as? Data else { throw IdentityError.keychain(errSecDecode) }
-            return Identity(privateKey: try P256.Signing.PrivateKey(rawRepresentation: data))
-        case errSecItemNotFound:
-            let identity = Identity(privateKey: P256.Signing.PrivateKey())
-            let add: [CFString: Any] = [
-                kSecClass: kSecClassGenericPassword,
-                kSecAttrService: service,
-                kSecAttrAccount: "p256",
-                kSecAttrLabel: "watchClaw Host identity",
-                kSecValueData: identity.privateKey.rawRepresentation,
-            ]
-            let status = SecItemAdd(add as CFDictionary, nil)
-            guard status == errSecSuccess else { throw IdentityError.keychain(status) }
-            return identity
-        case let status:
-            throw IdentityError.keychain(status)
+    /// The Mac's key from `store`, created and saved on first use.
+    public static func load(from store: SecretStore) async throws -> Identity {
+        let secrets = try await store.update { secrets in
+            if secrets.macKey == nil { secrets.macKey = P256.Signing.PrivateKey().rawRepresentation }
         }
+        return Identity(privateKey: try P256.Signing.PrivateKey(rawRepresentation: secrets.macKey ?? Data()))
     }
 }
 

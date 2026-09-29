@@ -71,19 +71,29 @@ final class Permissions {
     }
 
     private(set) var statuses: [Item: Status] = [:]
+    /// The Keychain dialog is up (or the Keychain is being read).
+    var keychainWaiting: Bool { keychain() == .waiting }
     private(set) var signing: Signing = .temporary
 
-    @ObservationIgnored private let keychainLoaded: () -> Bool
+    @ObservationIgnored private let keychain: () -> KeychainAccess
+    @ObservationIgnored private let unlockKeychain: () async -> Void
     @ObservationIgnored private let anyWatchConnected: () -> Bool
 
-    init(keychainLoaded: @escaping () -> Bool, anyWatchConnected: @escaping () -> Bool) {
-        self.keychainLoaded = keychainLoaded
+    init(keychain: @escaping () -> KeychainAccess, unlockKeychain: @escaping () async -> Void,
+         anyWatchConnected: @escaping () -> Bool) {
+        self.keychain = keychain
+        self.unlockKeychain = unlockKeychain
         self.anyWatchConnected = anyWatchConnected
         refresh()
     }
 
     func refresh() {
-        statuses[.keychain] = keychainLoaded() ? .allowed : .denied
+        statuses[.keychain] = switch keychain() {
+        case .allowed: .allowed
+        case .failed: .denied
+        case .waiting: .unknown("Waiting for you: enter your password and click Always Allow")
+        case .notNeeded: .notAsked
+        }
         statuses[.bluetooth] = switch CBManager.authorization {
         case .allowedAlways: .allowed
         case .denied, .restricted: .denied
@@ -97,6 +107,9 @@ final class Permissions {
     /// Asks macOS for `item` when it can still ask; otherwise opens its System Settings page.
     func request(_ item: Item) async {
         switch (item, statuses[item]) {
+        case (.keychain, _):
+            // Asking again shows the macOS dialog; it can't be granted from System Settings.
+            await unlockKeychain()
         case (.music, .notAsked), (.music, .unknown):
             // Blocks while the consent dialog is up, so off the main actor.
             _ = await Task.detached { Self.musicStatus(ask: true) }.value
@@ -108,7 +121,7 @@ final class Permissions {
 
     /// Asks for everything still unanswered in one sitting, so macOS won't interrupt later.
     func requestAllMissing() async {
-        for item in [Item.music] where statuses[item] != .allowed {
+        for item in [Item.keychain, .music] where statuses[item] != .allowed && !(item == .keychain && keychainWaiting) {
             await request(item)
         }
     }

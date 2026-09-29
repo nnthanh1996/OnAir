@@ -1,8 +1,19 @@
 import AppKit
 import CoreImage.CIFilterBuiltins
 import HostCore
+import Security
 import SwiftUI
 import WatchClawKit
+
+/// Whether this Mac's secrets (its identity key and saved tokens) are loaded from the Keychain.
+enum KeychainAccess: Equatable {
+    /// Not read yet: no watch is paired, so nothing needs the Mac's key until pairing.
+    case notNeeded
+    /// Reading, which may wait for the macOS "allow access" dialog.
+    case waiting
+    case allowed
+    case failed(String)
+}
 
 @MainActor @Observable
 final class Host {
@@ -25,11 +36,15 @@ final class Host {
     private(set) var wifiPort: UInt16?
     /// Short fingerprint of this Mac's key, as watches and the iPhone app show it.
     private(set) var macFingerprint: String?
+    private(set) var keychain = KeychainAccess.notNeeded
     /// Keychain and privacy permissions, for the Settings › Permissions pane.
     @ObservationIgnored private(set) lazy var permissions = Permissions(
-        keychainLoaded: { [weak self] in self?.macFingerprint != nil },
+        keychain: { [weak self] in self?.keychain ?? .notNeeded },
+        unlockKeychain: { [weak self] in await self?.unlock() },
         anyWatchConnected: { [weak self] in !(self?.router?.connected.isEmpty ?? true) }
     )
+    @ObservationIgnored private let secrets = SecretStore()
+    @ObservationIgnored private var unlocking: Task<Bool, Never>?
     @ObservationIgnored private let localSocket: LocalSocketServer
     @ObservationIgnored private var pairRequests: PairRequestPresenter?
     @ObservationIgnored private var wifi: WiFiTransport?
@@ -40,69 +55,109 @@ final class Host {
         Task { [localSocket] in
             do { try await localSocket.start() } catch { errors.append("Local socket failed: \(error)") }
         }
+        // Paired watches need the Mac's key to connect, so read it now. Otherwise wait until
+        // pairing: the first launch never asks for Keychain access.
+        if !registry.devices.isEmpty {
+            Task { await unlock() }
+        }
+    }
+
+    /// Loads the secrets from the Keychain (macOS may ask to allow it) and starts serving
+    /// watches. Concurrent calls share one attempt; after a failure, calling again retries.
+    @discardableResult
+    func unlock() async -> Bool {
+        if let unlocking { return await unlocking.value }
+        let attempt = Task { await loadSecretsAndStart() }
+        unlocking = attempt
+        let ok = await attempt.value
+        if !ok { unlocking = nil }
+        return ok
+    }
+
+    /// Unlocks if needed, then opens a pairing window.
+    func beginPairing() async {
+        guard await unlock() else { return }
+        pairing?.begin()
+    }
+
+    private func loadSecretsAndStart() async -> Bool {
+        keychain = .waiting
         do {
-            let identity = try Identity.loadOrCreate()
-            // The port paired watches know: the last one bound, else the default.
-            let savedPort = UInt16(exactly: UserDefaults.standard.integer(forKey: Self.wifiPortKey)) ?? 0
-            let preferredPort = savedPort == 0 ? WiFiTransport.defaultPort : savedPort
-            let pairing = Pairing(identity: identity, port: preferredPort)
-            let router = SessionRouter(
-                identity: identity, hub: hub, activity: activity, registry: registry, pairing: pairing
-            )
-            // Another app may hold the port (e.g. a design tool on 47823): fall back to a nearby one.
-            let wifi = WiFiTransport(router: router, identity: identity, port: preferredPort,
-                                     fallbacks: [WiFiTransport.defaultPort] + WiFiTransport.fallbackPorts)
-            let bluetooth = BLETransport(router: router, identity: identity)
-            self.pairing = pairing
-            self.router = router
-            macFingerprint = String(identity.publicKey.keyId.prefix(8))
-            pairRequests = PairRequestPresenter(pairing: pairing)
-            self.wifi = wifi
-            self.bluetooth = bluetooth
-            let settings = pushSettings
-            let pushNotifier = PushNotifier(hub: hub, registry: registry, router: router,
-                                            credentials: { settings.credentials() })
-            self.pushNotifier = pushNotifier
-            // Voice requests: on-device model proposes, the watch approves, the Mac runs it.
-            // The backend is read per request, so changing it in the menu applies to the next one.
-            let agentSettings = agentSettings
-            let agent = Agent(hub: hub, propose: { request, shortcuts in
-                guard case .planner(let backend) = try await MainActor.run(body: { try agentSettings.brain() }) else {
-                    throw AgentSettings.Problem.invalidURL // unreachable: OpenClaw requests are routed below
-                }
-                return try await backend.propose(request, shortcuts: shortcuts)
-            })
+            let loaded = try await secrets.load()
+            let identity = try await Identity.load(from: secrets)
+            pushSettings.use(loaded, store: secrets)
+            openClawSettings.use(loaded, store: secrets)
             do {
-                openClaw = OpenClawGateway(hub: hub, identity: try OpenClawIdentity.loadOrCreate())
+                openClaw = OpenClawGateway(hub: hub, identity: try await OpenClawIdentity.load(from: secrets))
             } catch {
                 errors.append("Could not create the OpenClaw device key: \(error)")
             }
-            router.askHandler = { [weak self] text in
-                if agentSettings.kind == .openClaw {
-                    guard let openClaw = self?.openClaw else { return (false, "OpenClaw isn't set up on this Mac") }
-                    return await openClaw.ask(text)
-                }
-                return await agent.handle(text)
-            }
-            applyOpenClawSettings()
-            router.start()
-            pushNotifier.start()
-            bluetooth.start()
-            Task {
-                do {
-                    let port = try await wifi.start()
-                    pairing.port = port // new pairing codes carry the port actually in use
-                    wifiPort = port
-                    UserDefaults.standard.set(Int(port), forKey: Self.wifiPortKey)
-                    if port != preferredPort {
-                        errors.append("Port \(preferredPort) is in use by another app, so watchClaw is using port \(port). Pair your watch again.")
-                    }
-                } catch {
-                    errors.append("Wi‑Fi listener failed: \(error)")
-                }
-            }
+            start(with: identity)
+            keychain = .allowed
+            return true
+        } catch IdentityError.keychain(let status) where status == errSecAuthFailed || status == errSecUserCanceled {
+            keychain = .failed("Keychain access was denied. watchClaw needs it to keep this Mac's key.")
         } catch {
-            errors.append("Could not load the Mac's identity from the Keychain: \(error)")
+            keychain = .failed("Couldn't read the Keychain: \(error)")
+        }
+        return false
+    }
+
+    /// Starts pairing, device sessions, push and the Wi‑Fi/Bluetooth listeners with the Mac's key.
+    private func start(with identity: Identity) {
+        // The port paired watches know: the last one bound, else the default.
+        let savedPort = UInt16(exactly: UserDefaults.standard.integer(forKey: Self.wifiPortKey)) ?? 0
+        let preferredPort = savedPort == 0 ? WiFiTransport.defaultPort : savedPort
+        let pairing = Pairing(identity: identity, port: preferredPort)
+        let router = SessionRouter(
+            identity: identity, hub: hub, activity: activity, registry: registry, pairing: pairing
+        )
+        // Another app may hold the port (e.g. a design tool on 47823): fall back to a nearby one.
+        let wifi = WiFiTransport(router: router, identity: identity, port: preferredPort,
+                                 fallbacks: [WiFiTransport.defaultPort] + WiFiTransport.fallbackPorts)
+        let bluetooth = BLETransport(router: router, identity: identity)
+        self.pairing = pairing
+        self.router = router
+        macFingerprint = String(identity.publicKey.keyId.prefix(8))
+        pairRequests = PairRequestPresenter(pairing: pairing)
+        self.wifi = wifi
+        self.bluetooth = bluetooth
+        let settings = pushSettings
+        let pushNotifier = PushNotifier(hub: hub, registry: registry, router: router,
+                                        credentials: { settings.credentials() })
+        self.pushNotifier = pushNotifier
+        // Voice requests: on-device model proposes, the watch approves, the Mac runs it.
+        // The backend is read per request, so changing it in the menu applies to the next one.
+        let agentSettings = agentSettings
+        let agent = Agent(hub: hub, propose: { request, shortcuts in
+            guard case .planner(let backend) = try await MainActor.run(body: { try agentSettings.brain() }) else {
+                throw AgentSettings.Problem.invalidURL // unreachable: OpenClaw requests are routed below
+            }
+            return try await backend.propose(request, shortcuts: shortcuts)
+        })
+        router.askHandler = { [weak self] text in
+            if agentSettings.kind == .openClaw {
+                guard let openClaw = self?.openClaw else { return (false, "OpenClaw isn't set up on this Mac") }
+                return await openClaw.ask(text)
+            }
+            return await agent.handle(text)
+        }
+        applyOpenClawSettings()
+        router.start()
+        pushNotifier.start()
+        bluetooth.start()
+        Task {
+            do {
+                let port = try await wifi.start()
+                pairing.port = port // new pairing codes carry the port actually in use
+                wifiPort = port
+                UserDefaults.standard.set(Int(port), forKey: Self.wifiPortKey)
+                if port != preferredPort {
+                    errors.append("Port \(preferredPort) is in use by another app, so watchClaw is using port \(port). Pair your watch again.")
+                }
+            } catch {
+                errors.append("Wi‑Fi listener failed: \(error)")
+            }
         }
     }
 
