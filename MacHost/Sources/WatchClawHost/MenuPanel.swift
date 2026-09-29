@@ -61,11 +61,7 @@ struct MenuPanel: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: "applewatch")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                .background(.orange.gradient, in: .rect(cornerRadius: 9))
+            AppIconView(size: 40)
             VStack(alignment: .leading, spacing: 1) {
                 Text("watchClaw").font(.headline)
                 Text(summary).font(.caption).foregroundStyle(.secondary)
@@ -92,6 +88,19 @@ struct MenuPanel: View {
     private func openSettings() {
         openWindow(id: SettingsView.windowID)
         NSApplication.shared.activate()
+    }
+}
+
+/// The app's own icon, from the bundle (the same one Finder and the Keychain dialog show).
+struct AppIconView: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(nsImage: NSApplication.shared.applicationIconImage)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

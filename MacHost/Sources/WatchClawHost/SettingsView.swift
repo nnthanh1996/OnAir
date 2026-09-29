@@ -257,6 +257,10 @@ private struct AboutPane: View {
     var body: some View {
         Form {
             Section {
+                HStack(spacing: 14) {
+                    AppIconView(size: 64)
+                    Text("watchClaw").font(.title2.bold())
+                }
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1")
                 LabeledContent("This Mac's key") {
                     Text(host.macFingerprint ?? "—").font(.body.monospaced())
