@@ -7,6 +7,8 @@ import WatchClawKit
 @MainActor
 public final class WiFiTransport {
     public static let defaultPort: UInt16 = 47_823
+    /// Tried in order when the preferred port is taken by another app (47833 is left to tests).
+    public static let fallbackPorts: [UInt16] = Array(47_824...47_832)
 
     private final class Channel: FrameChannel {
         let kind = LinkKind.wifi
@@ -29,17 +31,40 @@ public final class WiFiTransport {
     private let router: SessionRouter
     private let identity: Identity
     private let requestedPort: UInt16
+    private let fallbacks: [UInt16]
     private var listener: NWListener?
+    /// The port the listener is bound to, once started.
+    public private(set) var port: UInt16?
 
-    public init(router: SessionRouter, identity: Identity, port: UInt16 = defaultPort) {
+    /// Listens on `port` (0 = any free port). If it's in use, tries each of `fallbacks` in order.
+    public init(router: SessionRouter, identity: Identity, port: UInt16 = defaultPort, fallbacks: [UInt16] = []) {
         self.router = router
         self.identity = identity
         self.requestedPort = port
+        self.fallbacks = fallbacks
     }
 
-    /// Starts listening and returns the bound port (pass port 0 to get any free port).
+    /// Starts listening and returns the bound port: the requested one, or the first free
+    /// fallback. After a restart it prefers the port it had, so paired watches keep reaching it.
     @discardableResult
     public func start() async throws -> UInt16 {
+        var candidates = [requestedPort] + fallbacks
+        if let port { candidates.insert(port, at: 0) }
+        var seen = Set<UInt16>()
+        var lastError: Error?
+        for candidate in candidates where seen.insert(candidate).inserted {
+            do {
+                let bound = try await listen(on: candidate)
+                port = bound
+                return bound
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? NWError.posix(.EADDRINUSE)
+    }
+
+    private func listen(on requestedPort: UInt16) async throws -> UInt16 {
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_local_identity(tls.securityProtocolOptions, try identity.tlsIdentity())
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
@@ -61,6 +86,7 @@ public final class WiFiTransport {
                     continuation.resume()
                 case .failed(let error):
                     listener.stateUpdateHandler = nil
+                    listener.cancel()
                     continuation.resume(throwing: error)
                 default:
                     break

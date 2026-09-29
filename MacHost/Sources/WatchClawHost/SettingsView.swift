@@ -250,7 +250,7 @@ private struct AboutPane: View {
                 Text("Watches and the iPhone app show this key to tell Macs apart.")
             }
             Section("Connections") {
-                LabeledContent("Wi‑Fi", value: "Port \(WiFiTransport.defaultPort), TLS 1.3")
+                LabeledContent("Wi‑Fi", value: host.wifiPort.map { "Port \($0), TLS 1.3" } ?? "Not listening")
                 LabeledContent("Bluetooth", value: host.bluetooth?.problem ?? "Available")
                 LabeledContent("Command line") {
                     Text(LocalSocket.defaultPath).font(.caption.monospaced()).textSelection(.enabled)

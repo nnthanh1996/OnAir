@@ -18,7 +18,8 @@ public final class Pairing {
     @ObservationIgnored private var approval: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var approvalRequest: UUID?
     @ObservationIgnored private let identity: Identity
-    @ObservationIgnored private let port: UInt16
+    /// The Wi‑Fi port offered in pairing codes; set to the one the listener actually bound.
+    @ObservationIgnored public var port: UInt16
 
     public init(identity: Identity, port: UInt16) {
         self.identity = identity

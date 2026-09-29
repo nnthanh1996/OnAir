@@ -74,6 +74,22 @@ final class WiFiTransportTests {
         return device
     }
 
+    /// Another app holding the port (e.g. Brilliant on 47823) mustn't stop watchClaw listening.
+    @Test func fallsBackWhenPortIsTaken() async throws {
+        let second = WiFiTransport(router: router, identity: identity, port: port, fallbacks: [0])
+        let bound = try await second.start()
+        defer { second.stop() }
+        #expect(bound != port && bound != 0)
+        #expect(second.port == bound)
+        let device = TestDevice(pinning: identity.publicKey)
+        try await device.link.connect(host: "127.0.0.1", port: bound)
+    }
+
+    @Test func throwsWhenEveryPortIsTaken() async throws {
+        let second = WiFiTransport(router: router, identity: identity, port: port)
+        await #expect(throws: (any Error).self) { try await second.start() }
+    }
+
     @Test func pairingThenPushedPromptThenChoose() async throws {
         let device = try await pairedDevice()
         #expect(registry.devices.map(\.name) == ["Test Watch"])

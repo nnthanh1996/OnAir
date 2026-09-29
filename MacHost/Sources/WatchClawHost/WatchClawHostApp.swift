@@ -21,6 +21,8 @@ final class Host {
     private(set) var pushNotifier: PushNotifier?
     /// Device sessions; its `connected` map says which watches are online and how.
     private(set) var router: SessionRouter?
+    /// The Wi‑Fi port watches connect to, once the listener is up.
+    private(set) var wifiPort: UInt16?
     /// Short fingerprint of this Mac's key, as watches and the iPhone app show it.
     private(set) var macFingerprint: String?
     /// Keychain and privacy permissions, for the Settings › Permissions pane.
@@ -40,11 +42,16 @@ final class Host {
         }
         do {
             let identity = try Identity.loadOrCreate()
-            let pairing = Pairing(identity: identity, port: WiFiTransport.defaultPort)
+            // The port paired watches know: the last one bound, else the default.
+            let savedPort = UInt16(exactly: UserDefaults.standard.integer(forKey: Self.wifiPortKey)) ?? 0
+            let preferredPort = savedPort == 0 ? WiFiTransport.defaultPort : savedPort
+            let pairing = Pairing(identity: identity, port: preferredPort)
             let router = SessionRouter(
                 identity: identity, hub: hub, activity: activity, registry: registry, pairing: pairing
             )
-            let wifi = WiFiTransport(router: router, identity: identity)
+            // Another app may hold the port (e.g. a design tool on 47823): fall back to a nearby one.
+            let wifi = WiFiTransport(router: router, identity: identity, port: preferredPort,
+                                     fallbacks: [WiFiTransport.defaultPort] + WiFiTransport.fallbackPorts)
             let bluetooth = BLETransport(router: router, identity: identity)
             self.pairing = pairing
             self.router = router
@@ -84,7 +91,17 @@ final class Host {
             pushNotifier.start()
             bluetooth.start()
             Task {
-                do { try await wifi.start() } catch { errors.append("Wi‑Fi listener failed: \(error)") }
+                do {
+                    let port = try await wifi.start()
+                    pairing.port = port // new pairing codes carry the port actually in use
+                    wifiPort = port
+                    UserDefaults.standard.set(Int(port), forKey: Self.wifiPortKey)
+                    if port != preferredPort {
+                        errors.append("Port \(preferredPort) is in use by another app, so watchClaw is using port \(port). Pair your watch again.")
+                    }
+                } catch {
+                    errors.append("Wi‑Fi listener failed: \(error)")
+                }
             }
         } catch {
             errors.append("Could not load the Mac's identity from the Keychain: \(error)")
@@ -100,6 +117,8 @@ final class Host {
         }
         openClaw.start(url: url, token: openClawSettings.token())
     }
+
+    private static let wifiPortKey = "wifiPort"
 
     func revoke(_ device: Device) {
         do { try router?.revoke(device.keyId) } catch { errors.append("Could not remove \(device.name): \(error)") }
