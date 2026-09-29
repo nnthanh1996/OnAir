@@ -84,8 +84,6 @@ final class Host {
                 }
                 return await agent.handle(text)
             }
-            // Watches send recordings (watchOS can't transcribe); this Mac turns them into text.
-            router.transcribe = { try await VoiceTranscription.transcribe($0) }
             applyOpenClawSettings()
             router.start()
             pushNotifier.start()

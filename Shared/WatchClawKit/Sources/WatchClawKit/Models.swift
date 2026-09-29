@@ -74,8 +74,6 @@ public enum Message: Codable, Sendable, Equatable {
     // Watch → Mac
     case register(publicKey: Data, deviceName: String, pairingToken: String, apnsToken: Data?)
     case ask(id: UUID, text: String)
-    /// A spoken request as a short AAC recording; the Mac transcribes it on-device.
-    case askVoice(id: UUID, audio: Data)
     case choose(promptId: UUID, optionId: String)
     case sync
     /// The device's current APNs token (it can change, and usually arrives after pairing).

@@ -1,3 +1,4 @@
+import AppIntents
 import AVFoundation
 import AVKit
 import SwiftUI
@@ -8,10 +9,16 @@ import WatchKit
 @main
 struct WatchClawApp: App {
     @WKApplicationDelegateAdaptor private var appDelegate: AppDelegate
-    @State private var model = WatchModel()
+    @State private var model: WatchModel
     @State private var phoneLink = PhoneLink()
     @State private var themes = ThemeStore()
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let model = WatchModel()
+        _model = State(initialValue: model)
+        AppDependencyManager.shared.add(dependency: model) // for Siri's "Ask watchClaw"
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -51,7 +58,6 @@ struct ContentView: View {
     let model: WatchModel
     let themes: ThemeStore
     @Environment(\.watchTheme) private var theme
-    @State private var askingByVoice = false
     @State private var pickingTheme = false
 
     var body: some View {
@@ -78,14 +84,10 @@ struct ContentView: View {
                         .contentShape(Rectangle())
                         .onLongPressGesture { pickingTheme = true }
                         .accessibilityAction(named: "Themes") { pickingTheme = true }
-                    if case .connected = model.status { askButton }
                 }
                 .padding(.bottom, 10)
                 .transition(.opacity)
             }
-        }
-        .fullScreenCover(isPresented: $askingByVoice) {
-            VoiceScreen(model: model) { askingByVoice = false }
         }
         .fullScreenCover(isPresented: $pickingTheme) {
             ThemesPicker(themes: themes) { pickingTheme = false }
@@ -113,18 +115,6 @@ struct ContentView: View {
         }
     }
 
-    /// "Ask your Mac…" as a glass button; opens the voice screen. Disabled while the Mac thinks.
-    private var askButton: some View {
-        Button { askingByVoice = true } label: {
-            Label(model.thinking ? "Thinking…" : "Ask your Mac…", systemImage: "mic.fill")
-                .font(.system(size: 13, weight: .semibold))
-        }
-        .buttonStyle(.glass)
-        .fixedSize()
-        .foregroundStyle(.white)
-        .disabled(model.thinking)
-    }
-
     private var statusTitle: String {
         switch model.status {
         case .unpaired: "Not paired"
@@ -135,14 +125,15 @@ struct ContentView: View {
     }
 
     /// A hint for the state; while unpaired or pairing, the pairing progress or error instead.
-    /// While connected, a recent result (e.g. what a voice request did), which clears itself.
+    /// While connected, a recent result (e.g. what a Siri request did), which clears itself,
+    /// else how to ask.
     private var statusDetail: String? {
         switch model.status {
         case .unpaired: model.banner ?? "Pair from watchClaw on your Mac"
         case .pairing: model.banner
         case .connecting: "Reaching your Mac…"
         case .offline(let reason): reason
-        case .connected: model.banner
+        case .connected: model.banner ?? (model.thinking || model.agentWorking ? nil : "Say “Ask watchClaw” to Siri")
         }
     }
 }

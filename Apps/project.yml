@@ -30,7 +30,6 @@ targets:
         WKRunsIndependentlyOfCompanionApp: true
         NSLocalNetworkUsageDescription: watchClaw connects to your Mac on the local network.
         NSBluetoothAlwaysUsageDescription: watchClaw reaches your Mac over Bluetooth when Wi‑Fi isn't available.
-        NSMicrophoneUsageDescription: watchClaw records your request so your Mac can turn it into text.
         NSAppTransportSecurity:
           # The Mac is reached by its .local name; trust comes from pinning its key, not a CA.
           NSAllowsLocalNetworking: true

@@ -42,12 +42,8 @@ public final class SessionRouter {
     @ObservationIgnored private var replay = ReplayGuard()
     @ObservationIgnored private var events: Task<Void, Never>?
     @ObservationIgnored private var activityEvents: Task<Void, Never>?
-    /// Handles a device's voice request (`ask`); nil means voice requests are unavailable.
+    /// Handles a device's request (`ask`, dictated to Siri on the watch); nil means requests are unavailable.
     @ObservationIgnored public var askHandler: (@MainActor (String) async -> (ok: Bool, message: String))?
-    /// Turns a recorded request (`askVoice`) into text; nil means recordings aren't accepted.
-    @ObservationIgnored public var transcribe: (@MainActor (Data) async throws -> String)?
-    /// Recordings are ~2 KB per second; this also keeps the frame within the 64 KB limit.
-    public static let maxVoiceBytes = 32 * 1024
 
     public init(
         identity: Identity, hub: PromptHub, activity: AgentActivity = AgentActivity(),
@@ -182,24 +178,6 @@ public final class SessionRouter {
             send(.thinking(askId: askId), to: session)
             // Can take a while (model, then waiting for approval); keep handling this session's frames meanwhile.
             Task { await answerRequest(text, on: session) }
-        case .askVoice(let askId, let audio):
-            guard askHandler != nil, let transcribe else {
-                return send(.error(code: "unsupported", message: "Voice requests are not set up on this Mac"), to: session)
-            }
-            guard (1...Self.maxVoiceBytes).contains(audio.count) else {
-                return send(.error(code: "ask", message: "That recording is too long; keep it under 10 seconds"), to: session)
-            }
-            send(.thinking(askId: askId), to: session)
-            Task {
-                let text: String
-                do {
-                    text = try await transcribe(audio)
-                } catch {
-                    if session.isOpen { send(.result(ok: false, message: error.localizedDescription), to: session) }
-                    return
-                }
-                await answerRequest(text, on: session, heard: true)
-            }
         default:
             send(.error(code: "unexpected", message: "Unexpected message"), to: session)
         }
@@ -207,17 +185,15 @@ public final class SessionRouter {
 
     // MARK: Internals
 
-    /// Runs a (typed or transcribed) request and reports the outcome to the asking device.
-    private func answerRequest(_ text: String, on session: Session, heard: Bool = false) async {
+    /// Runs a request and reports the outcome to the asking device.
+    private func answerRequest(_ text: String, on session: Session) async {
         let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let askHandler, (1...500).contains(request.count) else {
             if session.isOpen { send(.error(code: "ask", message: "Say a request of up to 500 characters"), to: session) }
             return
         }
         let outcome = await askHandler(request)
-        // For a spoken request, a failure says what was heard, so a mishearing is obvious.
-        let message = heard && !outcome.ok ? "Heard “\(request)”. \(outcome.message)" : outcome.message
-        if session.isOpen { send(.result(ok: outcome.ok, message: message), to: session) }
+        if session.isOpen { send(.result(ok: outcome.ok, message: outcome.message), to: session) }
     }
 
     private func register(_ envelope: Envelope, key: P256.Signing.PublicKey, session: Session) async {

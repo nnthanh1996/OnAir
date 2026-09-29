@@ -409,20 +409,36 @@ final class WatchModel {
         try await link.send(key().seal(message))
     }
 
-    /// Sends the user's choice. The prompt disappears when the Mac confirms with `promptClosed`.
-    /// Sends a spoken request to the Mac. Its model proposes a plan, which comes back as a
-    /// normal prompt to approve; the outcome arrives as the banner.
-    func ask(_ text: String) async {
+    enum AskError: Error {
+        case notPaired, unreachable
+    }
+
+    /// Sends a request (dictated to Siri) to the Mac, connecting first if needed. Its model
+    /// proposes a plan, which comes back as a normal prompt to approve; the outcome arrives
+    /// as the banner.
+    func ask(_ text: String) async throws(AskError) {
         let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !request.isEmpty else { return }
+        guard mac != nil else { throw .notPaired }
+        guard await waitUntilConnected(timeout: .seconds(8)) else { throw .unreachable }
         do {
             thinking = true
             try await send(.ask(id: UUID(), text: String(request.prefix(500))))
         } catch {
             thinking = false
-            banner = "Not sent: not connected to your Mac"
-            WKInterfaceDevice.current().play(.failure)
+            throw .unreachable
         }
+    }
+
+    /// Starts connecting if needed and waits until the Mac session is up (or `timeout` passes).
+    private func waitUntilConnected(timeout: Duration) async -> Bool {
+        connect()
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if case .connected = status, link != nil { return true }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return false
     }
 
     /// Shows a result (e.g. a voice request's outcome) under the status for a few seconds.
@@ -436,18 +452,7 @@ final class WatchModel {
         }
     }
 
-    /// Sends a recorded request; the Mac transcribes it, then it continues like `ask`.
-    func ask(audio: Data) async {
-        do {
-            thinking = true
-            try await send(.askVoice(id: UUID(), audio: audio))
-        } catch {
-            thinking = false
-            show("Not sent: not connected to your Mac")
-            WKInterfaceDevice.current().play(.failure)
-        }
-    }
-
+    /// Sends the user's choice. The prompt disappears when the Mac confirms with `promptClosed`.
     func choose(_ option: Option, for prompt: Prompt) async {
         do {
             pendingChoiceEcho = option.label // before sending: the reply can beat the send's completion

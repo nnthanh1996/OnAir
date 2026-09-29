@@ -21,8 +21,6 @@
 	<string>watchClaw Host</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>watchClaw controls apps like Music when you approve a request on your Apple Watch.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>watchClaw turns what you say on your Apple Watch into text, on this Mac.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>watchClaw talks to your Apple Watch over Bluetooth when Wi‑Fi isn't available.</string>
 	<key>NSLocalNetworkUsageDescription</key>

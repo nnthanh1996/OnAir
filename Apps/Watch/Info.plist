@@ -29,8 +29,6 @@
 	<string>watchClaw reaches your Mac over Bluetooth when Wi‑Fi isn't available.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>watchClaw connects to your Mac on the local network.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>watchClaw records your request so your Mac can turn it into text.</string>
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
