@@ -162,6 +162,8 @@ public final class SessionRouter {
             } catch {
                 send(.error(code: "\(error)", message: "Answer not accepted"), to: session)
             }
+        case .unpair:
+            try? revoke(frame.keyId)
         case .pushToken(let token):
             // APNs tokens are 32 bytes today; allow headroom but refuse junk.
             guard (8...256).contains(token.count) else {

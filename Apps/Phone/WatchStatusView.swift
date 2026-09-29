@@ -9,8 +9,9 @@ struct PairTab: View {
     @State private var pairingAnotherMac = false
 
     var body: some View {
-        if let snapshot = bridge.watch, snapshot.mac != nil, !pairingAnotherMac {
-            WatchStatusView(snapshot: snapshot, live: bridge.watchAppOpen, theme: theme) { pairingAnotherMac = true }
+        if let snapshot = bridge.pairedWatch, !pairingAnotherMac {
+            WatchStatusView(snapshot: snapshot, live: bridge.watchAppOpen, theme: theme,
+                            pairAnother: { pairingAnotherMac = true }, unpair: bridge.unpair)
         } else {
             PairingView(bridge: bridge)
                 .overlay(alignment: .topLeading) {
@@ -32,24 +33,39 @@ struct WatchStatusView: View {
     let live: Bool
     let theme: WatchTheme
     let pairAnother: () -> Void
+    /// Unpairs the watch from its Mac, after the user confirms.
+    let unpair: () -> Void
+    @State private var confirmingUnpair = false
 
     var body: some View {
         NavigationStack {
             // Refresh countdowns and drop expired questions without waiting for the watch.
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let waiting = snapshot.pending.filter { $0.expiresAt > context.date }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                // A list, for the swipe action; rows are transparent so the glass cards show.
+                List {
+                    row {
                         watchCard(waiting: waiting.count)
-                        if !live {
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button { confirmingUnpair = true } label: {
+                            Label("Unpair", systemImage: "applewatch.slash")
+                        }
+                        .tint(.red)
+                    }
+                    if !live {
+                        row {
                             Text("As of \(snapshot.updatedAt, style: .relative) ago. Open watchClaw on your watch for live status.")
                                 .font(.footnote).foregroundStyle(.secondary)
                                 .padding(.horizontal, 6)
                         }
-
+                    }
+                    row {
                         Text(waiting.isEmpty ? "WAITING FOR YOUR ANSWER" : "WAITING FOR YOUR ANSWER · \(waiting.count)")
                             .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                             .padding(.horizontal, 6).padding(.top, 8)
+                    }
+                    row {
                         VStack(spacing: 0) {
                             if waiting.isEmpty {
                                 Text("Nothing waiting").foregroundStyle(.secondary)
@@ -63,14 +79,17 @@ struct WatchStatusView: View {
                         }
                         .padding(.vertical, 4)
                         .glassEffect(.regular, in: .rect(cornerRadius: 26))
-                        if !waiting.isEmpty {
+                    }
+                    if !waiting.isEmpty {
+                        row {
                             Text("Answer them on your watch.").font(.footnote).foregroundStyle(.secondary)
                                 .padding(.horizontal, 6)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 24)
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .listRowSpacing(0)
             }
             .safeAreaInset(edge: .bottom) {
                 Button(action: pairAnother) {
@@ -84,7 +103,21 @@ struct WatchStatusView: View {
             }
             .background(Backdrop(glow: theme.accent, center: UnitPoint(x: 0.15, y: 0.05)))
             .navigationTitle("Your Watch")
+            .alert("Unpair your watch?", isPresented: $confirmingUnpair) {
+                Button("Unpair", role: .destructive, action: unpair)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your watch will forget \(snapshot.mac?.name ?? "this Mac") and stop receiving its questions. You can pair again any time.")
+            }
         }
+    }
+
+    /// A transparent list row with the screen's side margins.
+    private func row<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
     }
 
     /// The watch's current screen, its connection and its Mac.

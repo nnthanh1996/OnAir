@@ -2,8 +2,8 @@ import Foundation
 import WatchClawKit
 import WatchConnectivity
 
-/// Receives pairing links from the watchClaw iPhone app over WatchConnectivity (Apple's
-/// encrypted channel between a paired iPhone and watch) and starts pairing with them.
+/// Receives pairing links and unpair requests from the watchClaw iPhone app over
+/// WatchConnectivity (Apple's encrypted channel between a paired iPhone and watch).
 ///
 /// The phone sends a live message when this app is reachable and a queued `userInfo`
 /// transfer otherwise, so a link scanned while the watch app is closed still arrives.
@@ -15,6 +15,8 @@ final class PhoneLink: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let themesKey = "themes"
     /// UserInfo key for a theme id chosen on the watch, sent back to the phone.
     static let themeIDKey = "themeID"
+    /// The phone asks the watch to unpair; the value is the fingerprint of the Mac to forget.
+    static let unpairKey = "unpair"
 
     /// Set on the main actor before `activate()`; only read there.
     @MainActor weak var model: WatchModel?
@@ -71,9 +73,15 @@ final class PhoneLink: NSObject, WCSessionDelegate, @unchecked Sendable {
     }
 
     private func deliver(_ payload: [String: Any]) -> Bool {
-        guard let link = payload[Self.pairURLKey] as? String, let url = URL(string: link) else { return false }
-        Task { @MainActor in await self.model?.pair(with: url) }
-        return true
+        if let link = payload[Self.pairURLKey] as? String, let url = URL(string: link) {
+            Task { @MainActor in await self.model?.pair(with: url) }
+            return true
+        }
+        if let fingerprint = payload[Self.unpairKey] as? String {
+            Task { @MainActor in await self.model?.unpair(fingerprint: fingerprint) }
+            return true
+        }
+        return false
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {

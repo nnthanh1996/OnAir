@@ -78,6 +78,8 @@ public enum Message: Codable, Sendable, Equatable {
     case sync
     /// The device's current APNs token (it can change, and usually arrives after pairing).
     case pushToken(Data)
+    /// The user unpaired this watch: the Mac forgets it and closes the session.
+    case unpair
 
     // Mac → Watch
     case registered

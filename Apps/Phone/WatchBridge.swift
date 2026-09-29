@@ -22,12 +22,21 @@ final class WatchBridge: NSObject {
     private(set) var watch: WatchSnapshot?
     /// Whether the watch app is running right now, so `watch` is live rather than last known.
     private(set) var watchAppOpen = false
+    /// Fingerprint of the Mac the watch was told to forget. Its pairing stays hidden until the
+    /// watch reports it's gone, since the watch may not be running to act on the request yet.
+    private(set) var unpairedFingerprint = UserDefaults.standard.string(forKey: "unpairedMac")
     /// File data of the theme the watch should use; re-sent once the session is up.
     @ObservationIgnored private var themeData: Data?
     /// File data of every installed theme, offered on the watch's own picker.
     @ObservationIgnored private var libraryData: [Data] = []
     /// Called with a theme id the user picked on the watch, so this app can follow.
     @ObservationIgnored var onThemeChosen: ((String) -> Void)?
+
+    /// The watch's state, unless it shows the Mac it was just told to forget.
+    var pairedWatch: WatchSnapshot? {
+        guard let watch, let mac = watch.mac, mac.fingerprint != unpairedFingerprint else { return nil }
+        return watch
+    }
 
     func activate() {
         guard WCSession.isSupported() else { return status = .failed("This iPhone can't talk to an Apple Watch") }
@@ -51,6 +60,7 @@ final class WatchBridge: NSObject {
             return status = .failed("Install watchClaw on your watch first (Watch app › My Watch › Available Apps)")
         }
 
+        setUnpaired(nil) // pairing (again) with a Mac ends any earlier unpair
         let payload = ["pairURL": link]
         status = .sending
         guard session.isReachable else {
@@ -71,9 +81,40 @@ final class WatchBridge: NSObject {
 }
 
 extension WatchBridge {
+    /// Asks the watch to forget its Mac, and hides the pairing here right away. Sent live when
+    /// the watch app is reachable, queued otherwise so it acts on it when it next runs.
+    func unpair() {
+        guard let mac = watch?.mac else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else {
+            return status = .failed("Can't reach your watch right now. Try again in a moment.")
+        }
+        setUnpaired(mac.fingerprint)
+        status = .idle
+        let payload = ["unpair": mac.fingerprint]
+        guard session.isReachable else { return _ = session.transferUserInfo(payload) }
+        // As in `send`: with a reply (the watch answers messages that expect one), and `@Sendable`
+        // so the closures don't inherit this class's main-actor isolation.
+        session.sendMessage(payload, replyHandler: { @Sendable _ in }, errorHandler: { @Sendable _ in
+            WCSession.default.transferUserInfo(payload)
+        })
+    }
+
+    fileprivate func setUnpaired(_ fingerprint: String?) {
+        unpairedFingerprint = fingerprint
+        UserDefaults.standard.set(fingerprint, forKey: "unpairedMac")
+    }
+
+    /// Takes a newer report from the watch; once it no longer shows the Mac we asked it to
+    /// forget, that request is done.
+    fileprivate func received(_ snapshot: WatchSnapshot) {
+        watch = snapshot
+        if let unpairedFingerprint, snapshot.mac?.fingerprint != unpairedFingerprint { setUnpaired(nil) }
+    }
+
     fileprivate func updateWatchState(_ context: [String: Any]) {
         if let data = context[WatchSnapshot.contextKey] as? Data, let snapshot = try? WatchSnapshot.decode(data) {
-            watch = snapshot
+            received(snapshot)
         }
         watchAppOpen = WCSession.default.isReachable
     }
@@ -109,7 +150,7 @@ extension WatchBridge: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
         let data = context[WatchSnapshot.contextKey] as? Data
         Task { @MainActor in
-            if let data, let snapshot = try? WatchSnapshot.decode(data) { self.watch = snapshot }
+            if let data, let snapshot = try? WatchSnapshot.decode(data) { self.received(snapshot) }
             self.watchAppOpen = WCSession.default.isReachable
         }
     }

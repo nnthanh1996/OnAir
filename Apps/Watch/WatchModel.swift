@@ -285,7 +285,7 @@ final class WatchModel {
                 if case .error(let code, _) = message, code == "unauthenticated" {
                     // Signed by the pinned Mac: it really doesn't know this watch (removed on
                     // the Mac, or this watch's key was lost). Retrying can't help.
-                    forgetMac()
+                    forgetMac(banner: "Your Mac no longer recognizes this watch. Pair it again.")
                     return false
                 }
                 if !accepted {
@@ -300,14 +300,26 @@ final class WatchModel {
         return accepted
     }
 
-    /// Drops the pairing the Mac no longer honors; the user pairs again from scratch.
-    private func forgetMac() {
+    /// The iPhone app asks this watch to unpair from the Mac with `fingerprint` (the one it was
+    /// showing). The Mac is told first when reachable, so it stops trusting this watch too;
+    /// otherwise it keeps listing it until removed there. A request for a Mac this watch has
+    /// since replaced is ignored.
+    func unpair(fingerprint: String) async {
+        guard let mac, (try? mac.key().keyId.prefix(8)).map(String.init) == fingerprint else { return }
+        if case .connected = status { try? await send(.unpair) }
+        disconnect()
+        forgetMac(banner: nil)
+    }
+
+    /// Drops the pairing (the Mac no longer honors it, or the user unpaired); the user pairs
+    /// again from scratch.
+    private func forgetMac(banner message: String?) {
         mac = nil
         UserDefaults.standard.removeObject(forKey: Self.macDefaultsKey)
         loop = nil // the loop ends at its next turn, since `mac` changed
         prompts.removeAll()
         status = .unpaired
-        banner = "Your Mac no longer recognizes this watch. Pair it again."
+        banner = message
     }
 
     /// Wi‑Fi first (each advertised host name in turn), then Bluetooth LE.

@@ -163,6 +163,13 @@ final class WiFiTransportTests {
         #expect(try await device.next() == .error(code: "replay", message: "Stale or repeated frame"))
     }
 
+    @Test func unpairingRemovesTheDeviceAndEndsItsSession() async throws {
+        let device = try await pairedDevice()
+        try await device.send(.unpair)
+        #expect(await eventually { self.registry.devices.isEmpty })
+        await #expect(throws: (any Error).self) { _ = try await device.next() }
+    }
+
     @Test func revokedDeviceIsDisconnected() async throws {
         let device = try await pairedDevice()
         try router.revoke(device.key.publicKey.keyId)
