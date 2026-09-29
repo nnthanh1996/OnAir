@@ -44,6 +44,9 @@ final class PairRequestPresenter: NSObject, NSWindowDelegate {
             panel.titlebarAppearsTransparent = true
             panel.isMovableByWindowBackground = true
             panel.level = .floating
+            // The app usually isn't active when a watch asks (macOS won't let a background app
+            // take focus), and panels hide while their app is inactive by default.
+            panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isReleasedWhenClosed = false
             panel.delegate = self
