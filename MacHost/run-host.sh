@@ -12,6 +12,8 @@ APP="$BIN/watchClaw Host.app"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN/WatchClawHost" "$APP/Contents/MacOS/WatchClawHost"
 cp Support/WatchClawHost-Info.plist "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources"
+cp Support/WatchClawHost.icns "$APP/Contents/Resources/"
 # A stable signature lets macOS remember Keychain and privacy permissions across rebuilds:
 # WATCHCLAW_SIGN_IDENTITY if set, else an Apple Development certificate, else a local one.
 IDENTITY="${WATCHCLAW_SIGN_IDENTITY:-}"

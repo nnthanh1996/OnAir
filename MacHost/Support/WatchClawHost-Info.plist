@@ -17,6 +17,8 @@
 	<true/>
 	<key>CFBundleIdentifier</key>
 	<string>com.alannguyen.watchclaw.host</string>
+	<key>CFBundleIconFile</key>
+	<string>WatchClawHost</string>
 	<key>CFBundleName</key>
 	<string>watchClaw Host</string>
 	<key>NSAppleEventsUsageDescription</key>
