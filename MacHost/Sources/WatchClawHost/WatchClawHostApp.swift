@@ -180,13 +180,14 @@ final class Host {
 
 @main
 struct WatchClawHostApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var host = Host()
 
     var body: some Scene {
         MenuBarExtra {
             MenuPanel(host: host)
         } label: {
-            Image(systemName: host.hub.pending.isEmpty ? "applewatch" : "applewatch.radiowaves.left.and.right")
+            MenuBarLabel(host: host, appDelegate: appDelegate)
         }
         .menuBarExtraStyle(.window)
 
@@ -195,5 +196,35 @@ struct WatchClawHostApp: App {
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 720, height: 520)
+    }
+}
+
+/// Opening the app again while it runs (Spotlight, Finder, `open`) shows Settings, where pairing
+/// is too. The menu bar icon is the only other way in, and macOS hides icons that don't fit
+/// beside the notch.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var onReopen: (() -> Void)?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        onReopen?()
+        return true
+    }
+}
+
+/// The menu bar icon. It exists from launch, so it hands the app delegate a way to open Settings.
+private struct MenuBarLabel: View {
+    let host: Host
+    let appDelegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: host.hub.pending.isEmpty ? "applewatch" : "applewatch.radiowaves.left.and.right")
+            .onAppear {
+                appDelegate.onReopen = {
+                    openWindow(id: SettingsView.windowID)
+                    NSApplication.shared.activate()
+                }
+            }
     }
 }
