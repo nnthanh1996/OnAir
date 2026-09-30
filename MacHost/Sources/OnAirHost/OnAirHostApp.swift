@@ -48,6 +48,8 @@ final class Host {
     @ObservationIgnored private let localSocket: LocalSocketServer
     @ObservationIgnored private var pairRequests: PairRequestPresenter?
     @ObservationIgnored private var wifi: WiFiTransport?
+    /// Starting the Wi‑Fi listener; done once it has bound a port (or failed).
+    @ObservationIgnored private var listening: Task<Void, Never>?
 
     init() {
         NSApplication.shared.setActivationPolicy(.accessory) // menu bar only, no Dock icon
@@ -77,6 +79,9 @@ final class Host {
     /// Unlocks if needed, then opens a pairing window.
     func beginPairing() async {
         guard await unlock() else { return }
+        // A pairing code carries the Wi‑Fi port, so wait until the listener has bound one:
+        // it may not be the saved port (another app can hold it).
+        await listening?.value
         pairing?.begin()
     }
 
@@ -146,7 +151,7 @@ final class Host {
         router.start()
         pushNotifier.start()
         bluetooth.start()
-        Task {
+        listening = Task {
             do {
                 let port = try await wifi.start()
                 pairing.port = port // new pairing codes carry the port actually in use

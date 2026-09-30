@@ -126,7 +126,7 @@ struct ContentView: View {
         }
     }
 
-    /// A hint for the state; while unpaired or pairing, the pairing progress or error instead.
+    /// A hint for the state; while unpaired, pairing or offline, the pairing progress or error instead.
     /// While connected, a recent result (e.g. what a Siri request did), which clears itself,
     /// else how to ask.
     private var statusDetail: String? {
@@ -134,7 +134,8 @@ struct ContentView: View {
         case .unpaired: model.banner ?? "Pair from OnAir on your Mac"
         case .pairing: model.banner
         case .connecting: "Reaching your Mac…"
-        case .offline(let reason): reason
+        // A failed pairing with a new Mac says why, even while the old Mac is being retried.
+        case .offline(let reason): model.banner ?? reason
         case .connected: model.banner ?? (model.thinking || model.agentWorking ? nil : "Say “Ask OnAir” to Siri")
         }
     }

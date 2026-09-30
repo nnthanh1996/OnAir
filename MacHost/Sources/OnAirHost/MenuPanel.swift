@@ -165,7 +165,7 @@ struct HostPairingCard: View {
 
     var body: some View {
         if let pairing = host.pairing {
-            PairingCard(pairing: pairing)
+            PairingCard(pairing: pairing, begin: { Task { await host.beginPairing() } })
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 switch host.keychain {
@@ -204,6 +204,8 @@ struct HostPairingCard: View {
 /// "Pair a device…", then the QR code to scan while pairing is open.
 struct PairingCard: View {
     let pairing: Pairing
+    /// Opens a pairing window once the host is ready to hand out a code.
+    let begin: () -> Void
 
     var body: some View {
         if let offer = pairing.offer {
@@ -238,7 +240,7 @@ struct PairingCard: View {
                 .foregroundStyle(.orange)
         } else {
             Button {
-                pairing.begin()
+                begin()
             } label: {
                 Label("Pair a device…", systemImage: "plus.circle.fill").frame(maxWidth: .infinity)
             }
