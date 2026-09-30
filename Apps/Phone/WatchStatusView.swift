@@ -11,6 +11,7 @@ struct PairTab: View {
     var body: some View {
         if let snapshot = bridge.pairedWatch, !pairingAnotherMac {
             WatchStatusView(snapshot: snapshot, live: bridge.watchAppOpen, theme: theme,
+                            reconnectState: bridge.reconnectState, reconnect: bridge.reconnect,
                             pairAnother: { pairingAnotherMac = true }, unpair: bridge.unpair)
         } else {
             PairingView(bridge: bridge)
@@ -27,12 +28,16 @@ struct PairTab: View {
 
 /// Which Mac the watch is paired with, how it's connected, and the questions waiting on it,
 /// all centered on the sky: the live sign and the airplane window at the top, then the Mac and
-/// the waiting questions as panes of cabin glass. Swipe the Mac's pane to unpair.
+/// the waiting questions as panes of cabin glass. Swipe the Mac's pane to reconnect or unpair.
 struct WatchStatusView: View {
     let snapshot: WatchSnapshot
     /// The watch app is running, so this is current rather than last known.
     let live: Bool
     let theme: WatchTheme
+    /// A reconnect asked for from here, shown instead of the watch's status while it runs.
+    let reconnectState: WatchBridge.Reconnect
+    /// Asks the watch to reconnect to its Mac now.
+    let reconnect: () -> Void
     let pairAnother: () -> Void
     /// Unpairs the watch from its Mac, after the user confirms.
     let unpair: () -> Void
@@ -52,7 +57,13 @@ struct WatchStatusView: View {
                     row { hero(waiting: waiting.count) }
                     if let mac = snapshot.mac {
                         row { macCard(mac) }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            // A full swipe reconnects; Unpair stays a deliberate second button.
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(action: reconnect) {
+                                    Label("Reconnect", systemImage: "arrow.clockwise")
+                                }
+                                .tint(.blue)
+                                .disabled(reconnectState == .reconnecting)
                                 Button { confirmingUnpair = true } label: {
                                     Label("Unpair", systemImage: "applewatch.slash")
                                 }
@@ -130,7 +141,12 @@ struct WatchStatusView: View {
     }
 
     private func describe(waiting: Int) -> (String, String?) {
-        switch snapshot.connection {
+        switch reconnectState {
+        case .reconnecting: return ("Reconnecting…", "Reaching \(snapshot.mac?.name ?? "your Mac")")
+        case .failed(let reason): return ("Couldn’t reconnect", reason)
+        case .idle: break
+        }
+        return switch snapshot.connection {
         case .connected(let kind): (waiting > 0 ? "\(waiting) waiting" : "Listening", "Connected · \(kind.rawValue)")
         case .connecting: ("Connecting…", nil)
         case .pairing: ("Pairing…", "Approve on your Mac")

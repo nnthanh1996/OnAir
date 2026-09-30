@@ -202,6 +202,14 @@ final class WatchModel {
         }
     }
 
+    /// Drops whatever connection or retry is in progress and connects again now (asked for
+    /// from the iPhone app).
+    func reconnect() {
+        guard mac != nil, status != .pairing else { return }
+        disconnect()
+        connect()
+    }
+
     func disconnect() {
         loop?.cancel()
         loop = nil

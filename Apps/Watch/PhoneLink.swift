@@ -17,6 +17,8 @@ final class PhoneLink: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let themeIDKey = "themeID"
     /// The phone asks the watch to unpair; the value is the fingerprint of the Mac to forget.
     static let unpairKey = "unpair"
+    /// The phone asks the watch to reconnect to its Mac now.
+    static let reconnectKey = "reconnect"
 
     /// Set on the main actor before `activate()`; only read there.
     @MainActor weak var model: WatchModel?
@@ -75,6 +77,10 @@ final class PhoneLink: NSObject, WCSessionDelegate, @unchecked Sendable {
     private func deliver(_ payload: [String: Any]) -> Bool {
         if let link = payload[Self.pairURLKey] as? String, let url = URL(string: link) {
             Task { @MainActor in await self.model?.pair(with: url) }
+            return true
+        }
+        if payload[Self.reconnectKey] as? Bool == true {
+            Task { @MainActor in self.model?.reconnect() }
             return true
         }
         if let fingerprint = payload[Self.unpairKey] as? String {

@@ -17,7 +17,18 @@ final class WatchBridge: NSObject {
         case failed(String)
     }
 
+    /// A reconnect asked for from this app.
+    enum Reconnect: Equatable {
+        case idle
+        /// Sent to the watch; waiting for it to report it's connected again.
+        case reconnecting
+        case failed(String)
+    }
+
     private(set) var status: Status = .idle
+    private(set) var reconnectState: Reconnect = .idle
+    @ObservationIgnored private var reconnectRequestedAt: Date?
+    @ObservationIgnored private var reconnectEnd: Task<Void, Never>?
     /// The watch's last reported state (paired Mac, connection, waiting questions).
     private(set) var watch: WatchSnapshot?
     /// Whether the watch app is running right now, so `watch` is live rather than last known.
@@ -110,7 +121,49 @@ extension WatchBridge {
     fileprivate func received(_ snapshot: WatchSnapshot) {
         watch = snapshot
         if let unpairedFingerprint, snapshot.mac?.fingerprint != unpairedFingerprint { setUnpaired(nil) }
+        // Reconnected: a report from after the request that says so.
+        if reconnectState == .reconnecting, case .connected = snapshot.connection,
+           let requested = reconnectRequestedAt, snapshot.updatedAt > requested {
+            finishReconnect(.idle)
+        }
     }
+
+    /// Asks the watch to drop its current connection attempt and reach its Mac again now.
+    /// Only while the watch app is open: a closed app reconnects by itself when opened.
+    func reconnect() {
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled, session.isReachable else {
+            return finishReconnect(.failed("Open OnAir on your watch, then try again"))
+        }
+        reconnectRequestedAt = .now
+        reconnectState = .reconnecting
+        reconnectEnd?.cancel()
+        reconnectEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled else { return }
+            self?.finishReconnect(.failed("Your watch couldn't reach the Mac"))
+        }
+        // `@Sendable` so the handlers don't inherit this class's main-actor isolation (see `send`).
+        session.sendMessage([Self.reconnectKey: true], replyHandler: { @Sendable _ in }, errorHandler: { @Sendable _ in
+            Task { @MainActor in self.finishReconnect(.failed("Couldn't reach your watch. Open OnAir on it and try again.")) }
+        })
+    }
+
+    private func finishReconnect(_ state: Reconnect) {
+        reconnectEnd?.cancel()
+        reconnectEnd = nil
+        reconnectState = state
+        guard case .failed = state else { return }
+        // A failure shows for a moment, then the card goes back to the watch's own status.
+        reconnectEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.reconnectState = .idle
+        }
+    }
+
+    /// Message key the watch's `PhoneLink` reacts to by reconnecting.
+    private static let reconnectKey = "reconnect"
 
     fileprivate func updateWatchState(_ context: [String: Any]) {
         if let data = context[WatchSnapshot.contextKey] as? Data, let snapshot = try? WatchSnapshot.decode(data) {
