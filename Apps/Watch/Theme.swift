@@ -1,6 +1,6 @@
 import Observation
 import SwiftUI
-import WatchClawKit
+import OnAirKit
 
 /// What the screen expresses. See `WatchModel.mood` for when each applies.
 enum Mood: Hashable {
@@ -48,7 +48,7 @@ final class ThemeStore {
             .compactMap { try? WatchTheme.load($0) }
         #if DEBUG
         // Preview a built-in theme without the phone:
-        //   xcrun simctl launch <watch> com.alannguyen.watchclaw.watch -themePreview watchclaw.midnight
+        //   xcrun simctl launch <watch> com.alannguyen.onair.watch -themePreview onair.midnight
         if let id = UserDefaults.standard.string(forKey: "themePreview"),
            let preview = WatchTheme.builtIns.first(where: { $0.id == id }) {
             theme = preview

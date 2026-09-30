@@ -3,7 +3,7 @@ import CoreBluetooth
 import Observation
 import Security
 
-/// The macOS permissions watchClaw Host relies on, read from the system, with a way to ask
+/// The macOS permissions OnAir Host relies on, read from the system, with a way to ask
 /// for each. macOS remembers these per code signature, so `signing` also says whether they'll
 /// survive a rebuild.
 @MainActor @Observable

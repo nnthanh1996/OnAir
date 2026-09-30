@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 import Security
-import WatchClawKit
+import OnAirKit
 import X509
 
 /// The Mac's long-lived P-256 key. It is the TLS server key *and* the key that signs the
@@ -23,7 +23,7 @@ public struct Identity: Sendable {
     /// The certificate is disposable because devices pin the key, not the certificate.
     func tlsIdentity() throws -> sec_identity_t {
         let key = Certificate.PrivateKey(privateKey)
-        let name = try DistinguishedName { CommonName("watchClaw Host") }
+        let name = try DistinguishedName { CommonName("OnAir Host") }
         let now = Date.now
         let certificate = try Certificate(
             version: .v3,

@@ -1,8 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
-import WatchClawKit
+import OnAirKit
 
-/// Choose, share, import and remove watchClaw themes, as a grid of little watches drawn in each
+/// Choose, share, import and remove OnAir themes, as a grid of little watches drawn in each
 /// theme. The chosen one syncs to the watch. Long-press a card to share it (or remove an
 /// installed one).
 struct ThemesView: View {
@@ -30,7 +30,7 @@ struct ThemesView: View {
             .toolbar {
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.watchClawTheme, .json]) { result in
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.onAirTheme, .json]) { result in
                 guard case .success(let url) = result else { return }
                 install(from: url)
             }
@@ -77,13 +77,13 @@ struct ThemesView: View {
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
-    /// Imports a theme file; themes also install by opening a .watchclawtheme from Files, AirDrop or Messages.
+    /// Imports a theme file; themes also install by opening a .onairtheme from Files, AirDrop or Messages.
     private var addCard: some View {
         Button { importing = true } label: {
             VStack(spacing: 8) {
                 Image(systemName: "plus.circle").font(.title2)
                 Text("Add a theme").font(.subheadline.weight(.semibold))
-                Text("Open a .watchclawtheme file").font(.caption).foregroundStyle(.secondary)
+                Text("Open a .onairtheme file").font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
             .foregroundStyle(.white.opacity(0.7))

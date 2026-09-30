@@ -1,9 +1,9 @@
 import AppKit
 import HostCore
 import SwiftUI
-import WatchClawKit
+import OnAirKit
 
-/// watchClaw's settings, laid out like System Settings: a sidebar of sections, grouped forms.
+/// OnAir's settings, laid out like System Settings: a sidebar of sections, grouped forms.
 struct SettingsView: View {
     static let windowID = "settings"
 
@@ -92,7 +92,7 @@ private struct WatchesPane: View {
             Section {
                 HostPairingCard(host: host)
             } footer: {
-                Text("Scan the code with watchClaw on your iPhone, then approve the watch here on the Mac.")
+                Text("Scan the code with OnAir on your iPhone, then approve the watch here on the Mac.")
             }
         }
     }
@@ -204,11 +204,11 @@ private struct NotificationsPane: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Questions while watchClaw is open") {
+                LabeledContent("Questions while OnAir is open") {
                     Text("Always on").foregroundStyle(.secondary)
                 }
             } footer: {
-                Text("Paired watches get questions instantly, with a tap on the wrist, whenever watchClaw is open on them. Nothing to set up.")
+                Text("Paired watches get questions instantly, with a tap on the wrist, whenever OnAir is open on them. Nothing to set up.")
             }
             Section {
                 LabeledContent("Wake a closed watch app") {
@@ -238,7 +238,7 @@ private struct NotificationsPane: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
             guard await host.unlock() else {
-                importError = "watchClaw needs Keychain access to save the key"
+                importError = "OnAir needs Keychain access to save the key"
                 return
             }
             do {
@@ -259,7 +259,7 @@ private struct AboutPane: View {
             Section {
                 HStack(spacing: 14) {
                     AppIconView(size: 64)
-                    Text("watchClaw").font(.title2.bold())
+                    Text("OnAir").font(.title2.bold())
                 }
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1")
                 LabeledContent("This Mac's key") {
@@ -301,7 +301,7 @@ private struct PermissionsPane: View {
             } header: {
                 Text("Permissions")
             } footer: {
-                Text("macOS asks for each of these once. Allow them here in one go, so watchClaw doesn't interrupt you later.")
+                Text("macOS asks for each of these once. Allow them here in one go, so OnAir doesn't interrupt you later.")
             }
 
             Section {
@@ -330,13 +330,13 @@ private struct PermissionsPane: View {
         switch permissions.signing {
         case .team(let team):
             ("Everything", .green,
-             "Signed with your Apple Development certificate (team \(team)), so macOS remembers the Keychain and privacy answers when watchClaw is rebuilt.")
+             "Signed with your Apple Development certificate (team \(team)), so macOS remembers the Keychain and privacy answers when OnAir is rebuilt.")
         case .localCertificate:
             ("Privacy only", .orange,
-             "Privacy answers are remembered, but the Keychain asks for your password after each rebuild: it only trusts builds signed with an Apple Team ID. Add your Apple ID in Xcode › Settings › Accounts (free) to get an Apple Development certificate, then start watchClaw with run-host.sh again.")
+             "Privacy answers are remembered, but the Keychain asks for your password after each rebuild: it only trusts builds signed with an Apple Team ID. Add your Apple ID in Xcode › Settings › Accounts (free) to get an Apple Development certificate, then start OnAir with run-host.sh again.")
         case .temporary:
             ("No", .red,
-             "This build has a temporary signature, so macOS asks again after every rebuild. Start watchClaw with run-host.sh.")
+             "This build has a temporary signature, so macOS asks again after every rebuild. Start OnAir with run-host.sh.")
         }
     }
 

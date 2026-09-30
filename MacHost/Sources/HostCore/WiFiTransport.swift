@@ -1,6 +1,6 @@
 import Foundation
 import Network
-import WatchClawKit
+import OnAirKit
 
 /// Mac side of the Wi‑Fi link: WebSocket over TLS 1.3, full duplex. Session logic lives in
 /// `SessionRouter`; this adapter only moves whole Frames on and off WebSocket connections.

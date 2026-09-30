@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import WatchClawKit
+import OnAirKit
 import WatchConnectivity
 
 /// Hands a Mac's pairing link to the watch app over WatchConnectivity. The phone never keeps
@@ -48,7 +48,7 @@ final class WatchBridge: NSObject {
     func send(_ link: String) {
         let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: link), let info = PairingInfo(url: url) else {
-            return status = .failed("That isn't a watchClaw pairing code. Use the QR code from Pair a device… on your Mac.")
+            return status = .failed("That isn't a OnAir pairing code. Use the QR code from Pair a device… on your Mac.")
         }
         guard info.expiresAt > .now else {
             return status = .failed("This pairing code has expired. Click Pair a device… on your Mac again.")
@@ -57,7 +57,7 @@ final class WatchBridge: NSObject {
         guard session.activationState == .activated else { return status = .failed("Still connecting to your watch; try again in a moment") }
         guard session.isPaired else { return status = .failed("No Apple Watch is paired with this iPhone") }
         guard session.isWatchAppInstalled else {
-            return status = .failed("Install watchClaw on your watch first (Watch app › My Watch › Available Apps)")
+            return status = .failed("Install OnAir on your watch first (Watch app › My Watch › Available Apps)")
         }
 
         setUnpaired(nil) // pairing (again) with a Mac ends any earlier unpair

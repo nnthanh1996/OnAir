@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import Security
-import WatchClawKit
+import OnAirKit
 
 /// The watch's signing identity. In the Secure Enclave when the hardware has one (the private
 /// key never exists in app memory); a Keychain-held software key otherwise (e.g. Simulator).
@@ -18,7 +18,7 @@ struct DeviceKey: Sendable {
     // MARK: Persistence
 
     private enum Kind: UInt8 { case secureEnclave = 1, software = 2 }
-    private static let service = "watchClaw.device.key"
+    private static let service = "onair.device.key"
 
     static func loadOrCreate() throws -> DeviceKey {
         if let stored = try readKeychain() {

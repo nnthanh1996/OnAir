@@ -19,8 +19,8 @@ public struct Frame: Codable, Sendable {
     public let payload: Data
     public let signature: Data
 
-    /// Domain separation, so a watchClaw signature can never be replayed as some other protocol's.
-    static let domain = Data("watchClaw.frame.v1".utf8)
+    /// Domain separation, so a OnAir signature can never be replayed as some other protocol's.
+    static let domain = Data("onair.frame.v1".utf8)
 
     public enum Failure: Error, Equatable {
         case unknownKey

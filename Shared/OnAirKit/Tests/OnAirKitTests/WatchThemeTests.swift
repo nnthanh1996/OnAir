@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import WatchClawKit
+@testable import OnAirKit
 
 struct WatchThemeTests {
     func json(_ theme: WatchTheme) throws -> [String: Any] {
@@ -23,9 +23,9 @@ struct WatchThemeTests {
 
     @Test func linkRoundTrips() throws {
         let link = WatchTheme.midnight.link
-        #expect(link.absoluteString.hasPrefix("watchclaw://theme?d="))
+        #expect(link.absoluteString.hasPrefix("onair://theme?d="))
         #expect(try WatchTheme.load(#require(WatchTheme.data(fromLink: link))) == .midnight)
-        #expect(WatchTheme.data(fromLink: URL(string: "watchclaw://pair?d=abc")!) == nil)
+        #expect(WatchTheme.data(fromLink: URL(string: "onair://pair?d=abc")!) == nil)
     }
 
     @Test func unreadableTextOnABackgroundIsRejected() throws {

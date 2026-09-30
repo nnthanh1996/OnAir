@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import WatchClawKit
+import OnAirKit
 
 /// Operator connection to a local OpenClaw gateway (protocol v4), with two jobs:
 /// - **Approvals bridge**: every `exec.approval.requested` becomes a watch prompt; the answer
@@ -47,7 +47,7 @@ public final class OpenClawGateway {
         public var errorDescription: String? {
             switch self {
             case .notConnected: "Not connected to OpenClaw"
-            case .notLocal(let host): "\(host) isn't on this Mac; watchClaw only connects to a local OpenClaw gateway"
+            case .notLocal(let host): "\(host) isn't on this Mac; OnAir only connects to a local OpenClaw gateway"
             case .protocolError(let detail): "Unexpected reply from OpenClaw: \(detail)"
             case .rejected(let message): "OpenClaw refused: \(message)"
             }
@@ -126,7 +126,7 @@ public final class OpenClawGateway {
         var params: [String: JSONValue] = [
             "minProtocol": 4, "maxProtocol": 4,
             "client": [
-                "id": .string(Self.clientId), "displayName": "watchClaw", "version": "0.1",
+                "id": .string(Self.clientId), "displayName": "OnAir", "version": "0.1",
                 "platform": "darwin", "mode": .string(Self.clientMode),
             ],
             "caps": ["exec-approvals"],

@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Observation
 import SystemConfiguration
-import WatchClawKit
+import OnAirKit
 
 /// Pairing has two gates: the device must present the single-use token from the QR code
 /// on the Mac's screen, and then the user must approve the named device on the Mac.

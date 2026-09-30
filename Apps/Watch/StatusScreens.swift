@@ -1,5 +1,5 @@
 import SwiftUI
-import WatchClawKit
+import OnAirKit
 
 /// The screen when no question is waiting: the icon of the Mac app we last heard from in a
 /// glass disc (circled by activity lights while it works) and a status line.

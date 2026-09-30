@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import FoundationModels
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 struct ProposalValidatorTests {
@@ -218,8 +218,8 @@ struct ActionRunnerTests {
 }
 
 /// Real on-device model; opt-in because results vary and it needs Apple Intelligence:
-///   WATCHCLAW_MODEL_EVAL=1 swift test --filter ModelEval
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["WATCHCLAW_MODEL_EVAL"] != nil
+///   ONAIR_MODEL_EVAL=1 swift test --filter ModelEval
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["ONAIR_MODEL_EVAL"] != nil
                 && SystemLanguageModel.default.availability == .available))
 struct ModelEvalTests {
     @Test(arguments: [
@@ -250,7 +250,7 @@ struct ModelEvalTests {
 /// Whole voice path over the real TLS WebSocket with the real on-device model (actions faked,
 /// so nothing opens on this Mac). Opt-in like ModelEvalTests.
 @MainActor
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["WATCHCLAW_MODEL_EVAL"] != nil
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["ONAIR_MODEL_EVAL"] != nil
                 && SystemLanguageModel.default.availability == .available))
 final class VoiceRoundTripTests {
     let identity = Identity(privateKey: P256.Signing.PrivateKey())

@@ -1,7 +1,7 @@
 import Foundation
 import Network
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 @MainActor

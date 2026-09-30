@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 /// Records APNs requests and answers with a scripted status.
@@ -74,13 +74,13 @@ struct APNsSenderTests {
                 token.map { String(format: "%02x", $0) }.joined())
         #expect(request.httpMethod == "POST")
         #expect(request.value(forHTTPHeaderField: "authorization")?.hasPrefix("bearer ") == true)
-        #expect(request.value(forHTTPHeaderField: "apns-topic") == "com.alannguyen.watchclaw.watch")
+        #expect(request.value(forHTTPHeaderField: "apns-topic") == "com.alannguyen.onair.watch")
         #expect(request.value(forHTTPHeaderField: "apns-push-type") == "alert")
         #expect(request.value(forHTTPHeaderField: "apns-expiration") == "1800000120")
         let body = try JSONSerialization.jsonObject(with: #require(request.httpBody)) as? [String: Any]
         #expect(body?["promptId"] as? String == promptId.uuidString)
         let alert = (body?["aps"] as? [String: Any])?["alert"] as? [String: String]
-        #expect(alert == ["title": "watchClaw", "body": "A decision is waiting"])
+        #expect(alert == ["title": "OnAir", "body": "A decision is waiting"])
     }
 
     @Test func productionUsesTheProductionHost() async throws {

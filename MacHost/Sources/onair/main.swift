@@ -1,10 +1,10 @@
 import Foundation
 import HostCore
-import WatchClawKit
+import OnAirKit
 
 let usage = """
-    usage: watchclaw ask <title> [--body <text>] [--options "A,B,…"] [--timeout <seconds>] [--risk low|medium|high] [--app <bundle id>]
-           watchclaw activity working|idle [--id <key>] [--app <bundle id>]
+    usage: onair ask <title> [--body <text>] [--options "A,B,…"] [--timeout <seconds>] [--risk low|medium|high] [--app <bundle id>]
+           onair activity working|idle [--id <key>] [--app <bundle id>]
 
     ask: asks the question on your Apple Watch and prints the chosen option.
       Default options are "Approve,Deny"; put the affirmative option first.
@@ -54,9 +54,9 @@ if args[0] == "activity" {
     do {
         ack = try await LocalSocketClient.report(report)
     } catch {
-        fail("watchclaw: cannot reach watchClaw Host at \(LocalSocket.defaultPath). Is it running? (\(error))")
+        fail("onair: cannot reach OnAir Host at \(LocalSocket.defaultPath). Is it running? (\(error))")
     }
-    guard ack.ok else { fail("watchclaw: \(ack.message ?? "report rejected")") }
+    guard ack.ok else { fail("onair: \(ack.message ?? "report rejected")") }
     exit(0)
 }
 
@@ -85,17 +85,17 @@ let response: AskResponse
 do {
     response = try await LocalSocketClient.ask(request)
 } catch {
-    fail("watchclaw: cannot reach watchClaw Host at \(LocalSocket.defaultPath). Is it running? (\(error))")
+    fail("onair: cannot reach OnAir Host at \(LocalSocket.defaultPath). Is it running? (\(error))")
 }
 
 switch response.status {
 case .answered:
-    guard let option = response.option else { fail("watchclaw: host sent an answer without an option") }
+    guard let option = response.option else { fail("onair: host sent an answer without an option") }
     print(option.label)
     exit(option.id == "1" ? 0 : 3)
 case .expired, .cancelled:
-    FileHandle.standardError.write(Data("watchclaw: no answer (\(response.status.rawValue))\n".utf8))
+    FileHandle.standardError.write(Data("onair: no answer (\(response.status.rawValue))\n".utf8))
     exit(2)
 case .rejected:
-    fail("watchclaw: \(response.message ?? "request rejected")")
+    fail("onair: \(response.message ?? "request rejected")")
 }

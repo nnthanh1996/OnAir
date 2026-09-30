@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// Unix-domain socket between local tools (`watchclaw ask`, `watchclaw activity`) and the host.
+/// Unix-domain socket between local tools (`onair ask`, `onair activity`) and the host.
 ///
 /// Protocol: the client sends one JSON line (`LocalRequest`), the host replies with one
 /// JSON line, then closes: an `AskResponse` once the prompt is resolved, or an `ActivityAck`
@@ -11,7 +11,7 @@ import Network
 public enum LocalSocket {
     public static var defaultPath: String {
         FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Application Support/watchClaw/host.sock").path(percentEncoded: false)
+            .appending(path: "Library/Application Support/OnAir/host.sock").path(percentEncoded: false)
     }
 
     static let maxLine = 64 * 1024

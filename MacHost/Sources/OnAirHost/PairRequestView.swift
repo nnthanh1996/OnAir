@@ -119,7 +119,7 @@ enum PairRequestPanel {
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 380, height: 420),
             // Non-activating: the panel can be the key window (so its glass and buttons look
-            // alive and Return/Esc work) without watchClaw having to become the active app.
+            // alive and Return/Esc work) without OnAir having to become the active app.
             styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered, defer: false
         )

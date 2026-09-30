@@ -1,11 +1,11 @@
 import Foundation
-import WatchClawKit
+import OnAirKit
 
 /// The one line of JSON a local tool sends over the socket.
 public enum LocalRequest: Codable, Sendable, Equatable {
-    /// `watchclaw ask`: answered with an `AskResponse` once the prompt resolves.
+    /// `onair ask`: answered with an `AskResponse` once the prompt resolves.
     case ask(AskRequest)
-    /// `watchclaw activity`: answered at once with an `ActivityAck`.
+    /// `onair activity`: answered at once with an `ActivityAck`.
     case activity(ActivityReport)
 }
 
@@ -36,7 +36,7 @@ public struct ActivityAck: Codable, Sendable, Equatable {
     }
 }
 
-/// The question sent by `watchclaw ask`.
+/// The question sent by `onair ask`.
 public struct AskRequest: Codable, Sendable, Equatable {
     public var title: String
     public var body: String?
@@ -81,7 +81,7 @@ public struct AskRequestError: Error, Equatable {
     init(_ message: String) { self.message = message }
 }
 
-/// One line of JSON sent back to `watchclaw ask`.
+/// One line of JSON sent back to `onair ask`.
 public struct AskResponse: Codable, Sendable, Equatable {
     public enum Status: String, Codable, Sendable {
         case answered, expired, cancelled, rejected

@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
 import Security
-import WatchClawKit
+import OnAirKit
 
-/// Arbitrary JSON, for OpenClaw gateway payloads whose shape watchClaw only partly reads.
+/// Arbitrary JSON, for OpenClaw gateway payloads whose shape OnAir only partly reads.
 public enum JSONValue: Codable, Sendable, Equatable {
     case null
     case bool(Bool)
@@ -73,7 +73,7 @@ struct GatewayFrame: Codable, Sendable {
     }
 }
 
-/// watchClaw's device identity toward OpenClaw: an Ed25519 key, as OpenClaw's own clients use.
+/// OnAir's device identity toward OpenClaw: an Ed25519 key, as OpenClaw's own clients use.
 /// deviceId = hex SHA-256 of the raw public key; key and signatures travel as base64url.
 public struct OpenClawIdentity: Sendable {
     let privateKey: Curve25519.Signing.PrivateKey

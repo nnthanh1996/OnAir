@@ -1,81 +1,81 @@
 # Generate the Xcode project with:  cd Apps && xcodegen
-name: watchClaw
+name: OnAir
 options:
-  bundleIdPrefix: com.alannguyen.watchclaw
+  bundleIdPrefix: com.alannguyen.onair
   deploymentTarget:
     watchOS: "26.0"
     iOS: "26.0"
 packages:
-  WatchClawKit:
-    path: ../Shared/WatchClawKit
+  OnAirKit:
+    path: ../Shared/OnAirKit
 settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
 targets:
-  WatchClaw:
+  OnAir:
     type: application
     platform: watchOS
     sources: [Watch]
     dependencies:
-      - package: WatchClawKit
+      - package: OnAirKit
     info:
       path: Watch/Info.plist
       properties:
-        CFBundleDisplayName: watchClaw
+        CFBundleDisplayName: OnAir
         WKApplication: true
         # Companion of the iPhone app (which pairs it with the Mac), but it runs on its own.
-        WKCompanionAppBundleIdentifier: com.alannguyen.watchclaw
+        WKCompanionAppBundleIdentifier: com.alannguyen.onair
         WKRunsIndependentlyOfCompanionApp: true
-        NSLocalNetworkUsageDescription: watchClaw connects to your Mac on the local network.
-        NSBluetoothAlwaysUsageDescription: watchClaw reaches your Mac over Bluetooth when Wi‑Fi isn't available.
+        NSLocalNetworkUsageDescription: OnAir connects to your Mac on the local network.
+        NSBluetoothAlwaysUsageDescription: OnAir reaches your Mac over Bluetooth when Wi‑Fi isn't available.
         NSAppTransportSecurity:
           # The Mac is reached by its .local name; trust comes from pinning its key, not a CA.
           NSAllowsLocalNetworking: true
     entitlements:
-      path: Watch/WatchClaw.entitlements
+      path: Watch/OnAir.entitlements
       properties:
         # Push wake-ups (step 6). Needs a signing team with the Push Notifications capability.
         aps-environment: development
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.alannguyen.watchclaw.watch
+        PRODUCT_BUNDLE_IDENTIFIER: com.alannguyen.onair.watch
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
-  WatchClawPhone:
+  OnAirPhone:
     type: application
     platform: iOS
     sources: [Phone]
     dependencies:
-      - package: WatchClawKit
-      - target: WatchClaw # embedded: installing the iPhone app offers the watch app
+      - package: OnAirKit
+      - target: OnAir # embedded: installing the iPhone app offers the watch app
     info:
       path: Phone/Info.plist
       properties:
-        CFBundleDisplayName: watchClaw
+        CFBundleDisplayName: OnAir
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSCameraUsageDescription: watchClaw scans the pairing QR code shown by watchClaw on your Mac.
-        # The Camera app opens watchClaw when it scans the Mac's QR code; theme links too.
+        NSCameraUsageDescription: OnAir scans the pairing QR code shown by OnAir on your Mac.
+        # The Camera app opens OnAir when it scans the Mac's QR code; theme links too.
         CFBundleURLTypes:
-          - CFBundleURLName: com.alannguyen.watchclaw.pair
-            CFBundleURLSchemes: [watchclaw]
+          - CFBundleURLName: com.alannguyen.onair.pair
+            CFBundleURLSchemes: [onair]
         # Theme files: tapping one in Files, AirDrop or Messages installs it here.
         UTExportedTypeDeclarations:
-          - UTTypeIdentifier: com.alannguyen.watchclaw.theme
-            UTTypeDescription: watchClaw Theme
+          - UTTypeIdentifier: com.alannguyen.onair.theme
+            UTTypeDescription: OnAir Theme
             UTTypeConformsTo: [public.json]
             UTTypeTagSpecification:
-              public.filename-extension: [watchclawtheme]
-              public.mime-type: [application/vnd.watchclaw.theme+json]
+              public.filename-extension: [onairtheme]
+              public.mime-type: [application/vnd.onair.theme+json]
         CFBundleDocumentTypes:
-          - CFBundleTypeName: watchClaw Theme
+          - CFBundleTypeName: OnAir Theme
             LSHandlerRank: Owner
-            LSItemContentTypes: [com.alannguyen.watchclaw.theme]
+            LSItemContentTypes: [com.alannguyen.onair.theme]
         LSSupportsOpeningDocumentsInPlace: false
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.alannguyen.watchclaw
+        PRODUCT_BUNDLE_IDENTIFIER: com.alannguyen.onair
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

@@ -20,9 +20,9 @@ public struct PairingInfo: Codable, Sendable, Equatable {
         self.expiresAt = expiresAt
     }
 
-    public static let scheme = "watchclaw"
+    public static let scheme = "onair"
 
-    /// `watchclaw://pair?d=<base64url JSON>`
+    /// `onair://pair?d=<base64url JSON>`
     public var url: URL {
         var components = URLComponents()
         components.scheme = Self.scheme

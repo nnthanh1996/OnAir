@@ -1,8 +1,8 @@
 import Foundation
 
-/// A watchClaw look: colors for each watch screen, a font style and an icon style.
+/// A OnAir look: colors for each watch screen, a font style and an icon style.
 ///
-/// Themes are shareable `.watchclawtheme` files (JSON). Because they come from anywhere,
+/// Themes are shareable `.onairtheme` files (JSON). Because they come from anywhere,
 /// `WatchTheme.load` validates every one: size, names, colors, and a minimum contrast for
 /// each text-on-background pair, so no theme can make the watch unreadable.
 public struct WatchTheme: Codable, Sendable, Equatable, Identifiable {
@@ -10,7 +10,7 @@ public struct WatchTheme: Codable, Sendable, Equatable, Identifiable {
     public static let formatVersion = 1
 
     public var format: Int
-    /// Stable id, e.g. "watchclaw.classic" or "me.sunset". Installing a theme with the same id updates it.
+    /// Stable id, e.g. "onair.classic" or "me.sunset". Installing a theme with the same id updates it.
     public var id: String
     public var name: String
     public var colors: Palette
@@ -165,8 +165,8 @@ public enum ThemeError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .tooLarge: "That theme file is too large"
-        case .unreadable(let detail): "That isn't a watchClaw theme (\(detail))"
-        case .newerFormat(let version): "This theme needs a newer watchClaw (format \(version))"
+        case .unreadable(let detail): "That isn't a OnAir theme (\(detail))"
+        case .newerFormat(let version): "This theme needs a newer OnAir (format \(version))"
         case .badId: "The theme's id must be 1–64 characters of a–z, 0–9, “.” and “-”"
         case .badName: "The theme's name must be 1–40 characters"
         case .badActivityColors: "A theme needs 1–4 activity colors"
@@ -213,14 +213,14 @@ extension WatchTheme {
         }
     }
 
-    /// Pretty JSON, as written to `.watchclawtheme` files.
+    /// Pretty JSON, as written to `.onairtheme` files.
     public func fileData() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(self)
     }
 
-    /// `watchclaw://theme?d=<base64url JSON>`, for sharing a theme as a link.
+    /// `onair://theme?d=<base64url JSON>`, for sharing a theme as a link.
     public var link: URL {
         var components = URLComponents()
         components.scheme = PairingInfo.scheme
@@ -229,7 +229,7 @@ extension WatchTheme {
         return components.url!
     }
 
-    /// The theme data inside a `watchclaw://theme` link (still to be validated with `load`).
+    /// The theme data inside a `onair://theme` link (still to be validated with `load`).
     public static func data(fromLink url: URL) -> Data? {
         guard url.scheme == PairingInfo.scheme, url.host == "theme",
               let d = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "d" })?.value
@@ -254,7 +254,7 @@ extension WatchTheme {
 extension WatchTheme {
     /// The original look: orange while listening, navy while working, purple once sent.
     public static let classic = WatchTheme(
-        id: "watchclaw.classic", name: "Classic",
+        id: "onair.classic", name: "Classic",
         colors: Palette(
             listening: .init(background: "#FF8C1A", foreground: "#1F1F29", cap: "#FFCC94"),
             working: .init(background: "#333B57", foreground: "#FFFFFF", cap: "#4D5778"),
@@ -267,7 +267,7 @@ extension WatchTheme {
 
     /// Dark and quiet: black screens, soft blue and violet lights, rounded type.
     public static let midnight = WatchTheme(
-        id: "watchclaw.midnight", name: "Midnight",
+        id: "onair.midnight", name: "Midnight",
         colors: Palette(
             listening: .init(background: "#0B0D14", foreground: "#E8ECFF", cap: "#1E2336"),
             working: .init(background: "#10142A", foreground: "#E8ECFF", cap: "#232A4A"),
@@ -281,7 +281,7 @@ extension WatchTheme {
 
     /// Fresh green with dark type.
     public static let mint = WatchTheme(
-        id: "watchclaw.mint", name: "Mint",
+        id: "onair.mint", name: "Mint",
         colors: Palette(
             listening: .init(background: "#3DDC97", foreground: "#0E2A1F", cap: "#A8F0CF"),
             working: .init(background: "#12463A", foreground: "#E6FFF5", cap: "#1D5E4E"),
@@ -295,7 +295,7 @@ extension WatchTheme {
 
     /// Terminal: black and green, monospaced, a terminal symbol.
     public static let terminal = WatchTheme(
-        id: "watchclaw.terminal", name: "Terminal",
+        id: "onair.terminal", name: "Terminal",
         colors: Palette(
             listening: .init(background: "#000000", foreground: "#33FF66", cap: "#0F2A16"),
             working: .init(background: "#000000", foreground: "#33FF66", cap: "#0F2A16"),
@@ -309,7 +309,7 @@ extension WatchTheme {
 
     /// High contrast black on white, serif type.
     public static let paper = WatchTheme(
-        id: "watchclaw.paper", name: "Paper",
+        id: "onair.paper", name: "Paper",
         colors: Palette(
             listening: .init(background: "#F7F4EC", foreground: "#1A1A1A", cap: "#E4DDCB"),
             working: .init(background: "#1A1A1A", foreground: "#F7F4EC", cap: "#3A3A3A"),

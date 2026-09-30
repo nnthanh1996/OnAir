@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>watchClaw</string>
+	<string>OnAir</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -26,13 +26,13 @@
 		<true/>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>watchClaw reaches your Mac over Bluetooth when Wi‑Fi isn't available.</string>
+	<string>OnAir reaches your Mac over Bluetooth when Wi‑Fi isn't available.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>watchClaw connects to your Mac on the local network.</string>
+	<string>OnAir connects to your Mac on the local network.</string>
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>com.alannguyen.watchclaw</string>
+	<string>com.alannguyen.onair</string>
 	<key>WKRunsIndependentlyOfCompanionApp</key>
 	<true/>
 </dict>

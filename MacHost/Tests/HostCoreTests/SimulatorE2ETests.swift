@@ -1,27 +1,27 @@
 import CryptoKit
 import Foundation
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 /// Manual end-to-end run against the watch app in the Simulator. Skipped unless enabled:
 ///
-///   WATCHCLAW_E2E=/tmp/watchclaw-pair.txt swift test --filter SimulatorE2E
+///   ONAIR_E2E=/tmp/onair-pair.txt swift test --filter SimulatorE2E
 ///   # then launch the watch app with the link written to that file:
-///   xcrun simctl launch <watch> com.alannguyen.watchclaw.watch -pairURL "$(cat /tmp/watchclaw-pair.txt)"
+///   xcrun simctl launch <watch> com.alannguyen.onair.watch -pairURL "$(cat /tmp/onair-pair.txt)"
 ///   # and tap "Deploy" on the watch within two minutes.
 ///
 /// The test plays the Mac host: it approves the pairing itself and waits for the answer.
 @MainActor
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["WATCHCLAW_E2E"] != nil))
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["ONAIR_E2E"] != nil))
 struct SimulatorE2ETests {
-    /// WATCHCLAW_E2E_PORT lets this run beside a real host that already owns the default port.
+    /// ONAIR_E2E_PORT lets this run beside a real host that already owns the default port.
     static var port: UInt16 {
-        ProcessInfo.processInfo.environment["WATCHCLAW_E2E_PORT"].flatMap(UInt16.init) ?? WiFiTransport.defaultPort
+        ProcessInfo.processInfo.environment["ONAIR_E2E_PORT"].flatMap(UInt16.init) ?? WiFiTransport.defaultPort
     }
 
     @Test func watchPairsReceivesPromptAndAnswers() async throws {
-        let linkFile = try #require(ProcessInfo.processInfo.environment["WATCHCLAW_E2E"])
+        let linkFile = try #require(ProcessInfo.processInfo.environment["ONAIR_E2E"])
         let identity = Identity(privateKey: P256.Signing.PrivateKey())
         let hub = PromptHub()
         let registry = DeviceRegistry(fileURL: FileManager.default.temporaryDirectory
@@ -55,10 +55,10 @@ struct SimulatorE2ETests {
     }
 
     /// Walks the watch's orb through every mood, for eyeballing (and screenshots):
-    ///   WATCHCLAW_E2E=/tmp/watchclaw-pair.txt swift test --filter moodTour
+    ///   ONAIR_E2E=/tmp/onair-pair.txt swift test --filter moodTour
     /// idle (orange) → working (plasma) → prompt while working → answer it (purple) → idle.
     @Test func moodTour() async throws {
-        let linkFile = try #require(ProcessInfo.processInfo.environment["WATCHCLAW_E2E"])
+        let linkFile = try #require(ProcessInfo.processInfo.environment["ONAIR_E2E"])
         let identity = Identity(privateKey: P256.Signing.PrivateKey())
         let hub = PromptHub()
         let activity = AgentActivity()
@@ -97,10 +97,10 @@ struct SimulatorE2ETests {
     }
 
     /// Three questions waiting at once, for the vertical request pager:
-    ///   WATCHCLAW_E2E=/tmp/watchclaw-pair.txt swift test --filter questionQueue
+    ///   ONAIR_E2E=/tmp/onair-pair.txt swift test --filter questionQueue
     /// Answer them on the watch (swipe up/down between them); the test ends when all are answered.
     @Test func questionQueue() async throws {
-        let linkFile = try #require(ProcessInfo.processInfo.environment["WATCHCLAW_E2E"])
+        let linkFile = try #require(ProcessInfo.processInfo.environment["ONAIR_E2E"])
         let identity = Identity(privateKey: P256.Signing.PrivateKey())
         let hub = PromptHub()
         let registry = DeviceRegistry(fileURL: FileManager.default.temporaryDirectory

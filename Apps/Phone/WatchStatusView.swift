@@ -1,5 +1,5 @@
 import SwiftUI
-import WatchClawKit
+import OnAirKit
 
 /// The Watch tab: the pairing screen while the watch has no Mac, otherwise the watch's status.
 struct PairTab: View {
@@ -55,7 +55,7 @@ struct WatchStatusView: View {
                     }
                     if !live {
                         row {
-                            Text("As of \(snapshot.updatedAt, style: .relative) ago. Open watchClaw on your watch for live status.")
+                            Text("As of \(snapshot.updatedAt, style: .relative) ago. Open OnAir on your watch for live status.")
                                 .font(.footnote).foregroundStyle(.secondary)
                                 .padding(.horizontal, 6)
                         }

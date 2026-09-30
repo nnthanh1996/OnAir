@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 /// Plays the watch: its own signing key, the real pinned `WiFiLink`, and verification of the Mac's frames.
@@ -74,7 +74,7 @@ final class WiFiTransportTests {
         return device
     }
 
-    /// Another app holding the port (e.g. Brilliant on 47823) mustn't stop watchClaw listening.
+    /// Another app holding the port (e.g. Brilliant on 47823) mustn't stop OnAir listening.
     @Test func fallsBackWhenPortIsTaken() async throws {
         let second = WiFiTransport(router: router, identity: identity, port: port, fallbacks: [0])
         let bound = try await second.start()

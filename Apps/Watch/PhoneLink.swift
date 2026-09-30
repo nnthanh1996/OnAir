@@ -1,8 +1,8 @@
 import Foundation
-import WatchClawKit
+import OnAirKit
 import WatchConnectivity
 
-/// Receives pairing links and unpair requests from the watchClaw iPhone app over
+/// Receives pairing links and unpair requests from the OnAir iPhone app over
 /// WatchConnectivity (Apple's encrypted channel between a paired iPhone and watch).
 ///
 /// The phone sends a live message when this app is reachable and a queued `userInfo`

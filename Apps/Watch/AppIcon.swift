@@ -1,6 +1,6 @@
 import SwiftUI
 import UIKit
-import WatchClawKit
+import OnAirKit
 
 /// The icon of the Mac app a question or activity came from, or a Mac symbol when unknown.
 struct AppIcon: View {

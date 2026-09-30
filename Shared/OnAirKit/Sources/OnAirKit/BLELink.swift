@@ -13,10 +13,10 @@ public enum BLEProtocol {
     public static var rx: CBUUID { CBUUID(string: rxID) }
     public static var tx: CBUUID { CBUUID(string: txID) }
 
-    /// Advertised name, so a device picks *its* Mac when several run watchClaw nearby.
+    /// Advertised name, so a device picks *its* Mac when several run OnAir nearby.
     /// Not a security boundary: the pinned Mac key still verifies every frame.
     public static func localName(macKeyId: String) -> String {
-        "watchClaw-\(macKeyId.prefix(8))"
+        "OnAir-\(macKeyId.prefix(8))"
     }
 }
 
@@ -45,7 +45,7 @@ public enum BLELinkError: LocalizedError {
 public final class BLELink: NSObject, DeviceLink, @unchecked Sendable {
     public var kind: LinkKind { .bluetooth }
 
-    private let queue = DispatchQueue(label: "watchclaw.ble.central")
+    private let queue = DispatchQueue(label: "onair.ble.central")
     private let expectedName: String
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?

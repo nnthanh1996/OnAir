@@ -2,14 +2,14 @@ import CryptoKit
 import Foundation
 import Observation
 import Security
-import WatchClawKit
+import OnAirKit
 
 /// APNs configuration entered in the menu bar. IDs live in UserDefaults; the `.p8` private
 /// key lives in the Keychain (`SecretStore`) and never leaves this Mac.
 @MainActor @Observable
 public final class PushSettings {
     /// The watch app's bundle identifier, which APNs calls the topic.
-    public nonisolated static let topic = "com.alannguyen.watchclaw.watch"
+    public nonisolated static let topic = "com.alannguyen.onair.watch"
 
     public var teamId: String { didSet { defaults.set(teamId, forKey: "apns.teamId") } }
     public var keyId: String { didSet { defaults.set(keyId, forKey: "apns.keyId") } }

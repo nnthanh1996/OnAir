@@ -30,7 +30,7 @@ Status: approved design, 2026-09-29.
 
 ## 1. Choosing and switching links (approach A: one link at a time)
 
-The new types live in `Shared/WatchClawKit`, so the watch and the iPhone share them.
+The new types live in `Shared/OnAirKit`, so the watch and the iPhone share them.
 
 ### `MacProximity`
 
@@ -155,7 +155,7 @@ Without a QR code, the iPhone trusts the first Mac it pairs with. Someone nearby
 
 ### 3.1 `MacClient` (shared refactor)
 
-**What moves** from `Apps/Watch/WatchModel.swift` into `WatchClawKit.MacClient`:
+**What moves** from `Apps/Watch/WatchModel.swift` into `OnAirKit.MacClient`:
 - the connect and reconnect loop;
 - `runSession`;
 - `reach()` with `LinkPolicy`;
@@ -213,7 +213,7 @@ This step must not change the watch's behaviour. Its existing tests move with th
 - **Devices list:** shows each device's kind, with icon `iphone` or `applewatch`.
 - **Push topic:** chosen per device kind.
   - `PushSettings.topic` becomes a function of `DeviceKind`.
-  - The watch keeps `com.alannguyen.watchclaw.watch`.
+  - The watch keeps `com.alannguyen.onair.watch`.
   - The iPhone uses the phone app's bundle ID.
 - **Delivery:** unchanged. The Mac already sends questions to every connected device, and the first answer wins.
 
@@ -252,7 +252,7 @@ This step must not change the watch's behaviour. Its existing tests move with th
    - turn Wi‑Fi off near the Mac and it moves to Bluetooth immediately.
 3. **Background delivery:**
    1. Lock the iPhone and close the watch app.
-   2. Run `watchclaw ask "Test?" --options "A,B"`.
+   2. Run `onair ask "Test?" --options "A,B"`.
    3. The notification appears on the watch.
    4. Tap A: the command prints `A`.
 4. **High-risk question:** the notification has no answer buttons.

@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
-@testable import WatchClawKit
+@testable import OnAirKit
 
 struct FrameTests {
     let key = P256.Signing.PrivateKey()

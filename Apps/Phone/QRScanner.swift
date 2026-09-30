@@ -1,7 +1,7 @@
 import SwiftUI
 import VisionKit
 
-/// Live camera QR scanner (VisionKit). Reports the first watchClaw pairing link it sees.
+/// Live camera QR scanner (VisionKit). Reports the first OnAir pairing link it sees.
 struct QRScanner: UIViewControllerRepresentable {
     let found: (String) -> Void
 
@@ -33,7 +33,7 @@ struct QRScanner: UIViewControllerRepresentable {
         func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
             guard !done else { return }
             for case .barcode(let code) in items {
-                if let payload = code.payloadStringValue, payload.hasPrefix("watchclaw://pair") {
+                if let payload = code.payloadStringValue, payload.hasPrefix("onair://pair") {
                     done = true
                     scanner.stopScanning()
                     found(payload)

@@ -1,12 +1,12 @@
 import SwiftUI
 import UIKit
-import WatchClawKit
+import OnAirKit
 
 /// The iPhone app gets the Mac's pairing code onto the watch and chooses the watch's theme.
-/// Pairing codes arrive by the in-app scanner, the Camera app (via the watchclaw:// link), or
-/// paste; themes by `.watchclawtheme` files or watchclaw://theme links.
+/// Pairing codes arrive by the in-app scanner, the Camera app (via the onair:// link), or
+/// paste; themes by `.onairtheme` files or onair://theme links.
 @main
-struct WatchClawPhoneApp: App {
+struct OnAirPhoneApp: App {
     @State private var bridge = WatchBridge()
     @State private var library = ThemeLibrary()
     @State private var tab = Tab.pair
@@ -89,13 +89,13 @@ struct PairingView: View {
 
                     VStack(spacing: 8) {
                         Text("Pair your Apple Watch").font(.title.bold())
-                        Text("Connect it to watchClaw on your Mac. You approve the pairing there.")
+                        Text("Connect it to OnAir on your Mac. You approve the pairing there.")
                             .foregroundStyle(.secondary)
                     }
                     .multilineTextAlignment(.center)
 
                     VStack(spacing: 0) {
-                        step(1, "Open watchClaw on your Mac")
+                        step(1, "Open OnAir on your Mac")
                         Divider().padding(.leading, 54)
                         step(2, "Click **Pair a device…** in the menu bar")
                         Divider().padding(.leading, 54)
@@ -174,7 +174,7 @@ private struct StatusView: View {
         case .delivered:
             message("checkmark.circle.fill", .green, Text("Sent to your watch. Now click **Approve** on your Mac."))
         case .queued:
-            message("clock.fill", .orange, Text("Queued. Open watchClaw on your watch, then click **Approve** on your Mac."))
+            message("clock.fill", .orange, Text("Queued. Open OnAir on your watch, then click **Approve** on your Mac."))
         case .failed(let reason):
             message("exclamationmark.triangle.fill", .red, Text(verbatim: reason))
         }

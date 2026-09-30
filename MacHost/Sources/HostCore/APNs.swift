@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import WatchClawKit
+import OnAirKit
 
 /// Token-based APNs credentials (an Apple Developer "Apple Push Notifications service" key).
 public struct APNsCredentials: Sendable {
@@ -100,7 +100,7 @@ public actor APNsSender {
     static func payload(promptId: UUID) -> Data {
         let body: [String: Any] = [
             "aps": [
-                "alert": ["title": "watchClaw", "body": "A decision is waiting"],
+                "alert": ["title": "OnAir", "body": "A decision is waiting"],
                 "sound": "default",
             ],
             "promptId": promptId.uuidString,

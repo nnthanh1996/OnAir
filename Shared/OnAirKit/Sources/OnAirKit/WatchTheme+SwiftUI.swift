@@ -16,7 +16,7 @@ extension WatchTheme.FontStyle {
 }
 
 extension EnvironmentValues {
-    /// The theme watchClaw's screens draw with.
+    /// The theme OnAir's screens draw with.
     @Entry public var watchTheme: WatchTheme = .classic
 }
 

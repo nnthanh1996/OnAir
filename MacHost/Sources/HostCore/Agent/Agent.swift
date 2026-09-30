@@ -1,5 +1,5 @@
 import Foundation
-import WatchClawKit
+import OnAirKit
 
 /// Handles a voice request end to end: model proposes → user approves on the watch → the
 /// Mac runs it. The model never executes anything; only an approved, validated plan runs.

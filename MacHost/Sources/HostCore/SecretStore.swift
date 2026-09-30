@@ -83,7 +83,7 @@ public actor SecretStore {
 extension SecretStore.Storage {
     public static let keychain = SecretStore.Storage(
         read: { try Keychain.read(service: Keychain.service) },
-        write: { try Keychain.write($0, service: Keychain.service, label: "watchClaw Host") },
+        write: { try Keychain.write($0, service: Keychain.service, label: "OnAir Host") },
         legacy: { Keychain.legacySecrets() },
         dropLegacy: { Keychain.deleteLegacyItems() }
     )
@@ -109,7 +109,7 @@ extension SecretStore.Storage {
 
 /// Generic-password items in the login keychain.
 enum Keychain {
-    static let service = "watchClaw.host"
+    static let service = "onair.host"
 
     static func read(service: String) throws -> Data? {
         let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecReturnData: true]
@@ -133,8 +133,12 @@ enum Keychain {
         guard status == errSecSuccess else { throw IdentityError.keychain(status) }
     }
 
-    // MARK: Before secrets were stored together (one item each)
+    // MARK: Before the rename to OnAir, and before secrets were stored together
 
+    /// The single item the secrets lived in under the app's earlier name (WatchClaw).
+    private static let previousService = "watchClaw.host"
+
+    /// Older still: one item per secret.
     private static let legacyServices = (
         mac: "watchClaw.host.identity", openClawKey: "watchClaw.openclaw.device",
         openClawToken: "watchClaw.openclaw.token", apns: "watchClaw.apns.key"
@@ -143,6 +147,10 @@ enum Keychain {
     /// The old items' contents, or nil when there are none. Reading them may ask for access
     /// once more each; after the move they are deleted.
     static func legacySecrets() -> Secrets? {
+        if let data = try? read(service: previousService),
+           let secrets = try? JSONDecoder().decode(Secrets.self, from: data) {
+            return secrets
+        }
         let names = legacyServices
         let secrets = Secrets(
             macKey: try? read(service: names.mac),
@@ -155,7 +163,7 @@ enum Keychain {
 
     static func deleteLegacyItems() {
         let names = legacyServices
-        for service in [names.mac, names.openClawKey, names.openClawToken, names.apns] {
+        for service in [previousService, names.mac, names.openClawKey, names.openClawToken, names.apns] {
             SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
         }
     }

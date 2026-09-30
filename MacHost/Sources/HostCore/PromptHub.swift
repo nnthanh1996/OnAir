@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import WatchClawKit
+import OnAirKit
 
 /// Holds every prompt waiting for an answer, whoever asked it (CLI, agent, OpenClaw)
 /// and whoever answers it (debug UI now, the watch later).

@@ -3,11 +3,11 @@ import AVFoundation
 import AVKit
 import SwiftUI
 import UserNotifications
-import WatchClawKit
+import OnAirKit
 import WatchKit
 
 @main
-struct WatchClawApp: App {
+struct OnAirApp: App {
     @WKApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var model: WatchModel
     @State private var phoneLink = PhoneLink()
@@ -17,7 +17,7 @@ struct WatchClawApp: App {
     init() {
         let model = WatchModel()
         _model = State(initialValue: model)
-        AppDependencyManager.shared.add(dependency: model) // for Siri's "Ask watchClaw"
+        AppDependencyManager.shared.add(dependency: model) // for Siri's "Ask OnAir"
     }
 
     var body: some Scene {
@@ -33,7 +33,7 @@ struct WatchClawApp: App {
                     phoneLink.activate()
                     #if DEBUG
                     // Pairing without the iPhone app (e.g. a lone watch simulator):
-                    //   xcrun simctl launch <watch> com.alannguyen.watchclaw.watch -pairURL 'watchclaw://pair?d=…'
+                    //   xcrun simctl launch <watch> com.alannguyen.onair.watch -pairURL 'onair://pair?d=…'
                     if let link = UserDefaults.standard.string(forKey: "pairURL"), let url = URL(string: link) {
                         await model.pair(with: url)
                     }
@@ -129,11 +129,11 @@ struct ContentView: View {
     /// else how to ask.
     private var statusDetail: String? {
         switch model.status {
-        case .unpaired: model.banner ?? "Pair from watchClaw on your Mac"
+        case .unpaired: model.banner ?? "Pair from OnAir on your Mac"
         case .pairing: model.banner
         case .connecting: "Reaching your Mac…"
         case .offline(let reason): reason
-        case .connected: model.banner ?? (model.thinking || model.agentWorking ? nil : "Say “Ask watchClaw” to Siri")
+        case .connected: model.banner ?? (model.thinking || model.agentWorking ? nil : "Say “Ask OnAir” to Siri")
         }
     }
 }

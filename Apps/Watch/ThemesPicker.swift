@@ -1,5 +1,5 @@
 import SwiftUI
-import WatchClawKit
+import OnAirKit
 
 /// Long-press the status screen to pick a theme: built-in and phone-installed themes as glass
 /// rows, scrolled with the Digital Crown. A tap applies one and closes; the phone follows.

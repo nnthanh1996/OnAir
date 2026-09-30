@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
-import WatchClawKit
+import OnAirKit
 
 /// One device connection as a transport sees it: a pipe for whole encoded Frames.
 @MainActor

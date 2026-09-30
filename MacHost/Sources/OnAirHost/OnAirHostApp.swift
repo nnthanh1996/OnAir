@@ -3,7 +3,7 @@ import CoreImage.CIFilterBuiltins
 import HostCore
 import Security
 import SwiftUI
-import WatchClawKit
+import OnAirKit
 
 /// Whether this Mac's secrets (its identity key and saved tokens) are loaded from the Keychain.
 enum KeychainAccess: Equatable {
@@ -96,7 +96,7 @@ final class Host {
             keychain = .allowed
             return true
         } catch IdentityError.keychain(let status) where status == errSecAuthFailed || status == errSecUserCanceled {
-            keychain = .failed("Keychain access was denied. watchClaw needs it to keep this Mac's key.")
+            keychain = .failed("Keychain access was denied. OnAir needs it to keep this Mac's key.")
         } catch {
             keychain = .failed("Couldn't read the Keychain: \(error)")
         }
@@ -153,7 +153,7 @@ final class Host {
                 wifiPort = port
                 UserDefaults.standard.set(Int(port), forKey: Self.wifiPortKey)
                 if port != preferredPort {
-                    errors.append("Port \(preferredPort) is in use by another app, so watchClaw is using port \(port). Pair your watch again.")
+                    errors.append("Port \(preferredPort) is in use by another app, so OnAir is using port \(port). Pair your watch again.")
                 }
             } catch {
                 errors.append("Wi‑Fi listener failed: \(error)")
@@ -179,9 +179,26 @@ final class Host {
 }
 
 @main
-struct WatchClawHostApp: App {
+struct OnAirHostApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
-    @State private var host = Host()
+    @State private var host: Host
+
+    init() {
+        // Before anything reads its settings.
+        Self.adoptSettingsFromWatchClaw()
+        _host = State(initialValue: Host())
+    }
+
+    /// Settings kept under the app's earlier name (WatchClaw: APNs IDs, OpenClaw URL, the last
+    /// Wi‑Fi port…), copied once. Existing values win, and it runs only once.
+    private static func adoptSettingsFromWatchClaw(into defaults: UserDefaults = .standard) {
+        let done = "adoptedWatchClawSettings"
+        guard !defaults.bool(forKey: done),
+              let earlier = defaults.persistentDomain(forName: "com.alannguyen.watchclaw.host")
+        else { return }
+        for (key, value) in earlier where defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
+        defaults.set(true, forKey: done)
+    }
 
     var body: some Scene {
         MenuBarExtra {
@@ -191,7 +208,7 @@ struct WatchClawHostApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("watchClaw Settings", id: SettingsView.windowID) {
+        Window("OnAir Settings", id: SettingsView.windowID) {
             SettingsView(host: host)
         }
         .windowResizability(.contentMinSize)

@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
-import WatchClawKit
+import OnAirKit
 
 public struct Device: Codable, Sendable, Identifiable, Equatable {
     public var id: String { keyId }
@@ -20,7 +20,7 @@ public final class DeviceRegistry {
 
     public static var defaultURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Application Support/watchClaw/devices.json")
+            .appending(path: "Library/Application Support/OnAir/devices.json")
     }
 
     public init(fileURL: URL = DeviceRegistry.defaultURL) {

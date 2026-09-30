@@ -2,11 +2,11 @@ import CryptoKit
 import Foundation
 import Observation
 import OSLog
-import WatchClawKit
+import OnAirKit
 import WatchKit
 
-/// Link selection and connection outcomes: `log stream --predicate 'subsystem == "com.alannguyen.watchclaw"'`.
-private let log = Logger(subsystem: "com.alannguyen.watchclaw", category: "link")
+/// Link selection and connection outcomes: `log stream --predicate 'subsystem == "com.alannguyen.onair"'`.
+private let log = Logger(subsystem: "com.alannguyen.onair", category: "link")
 
 /// The Mac this watch is paired with. Public data only; persisted in UserDefaults.
 struct PairedMac: Codable, Equatable {
@@ -129,7 +129,7 @@ final class WatchModel {
 
     // MARK: Pairing
 
-    /// Registers this watch with the Mac described by a `watchclaw://pair` link.
+    /// Registers this watch with the Mac described by a `onair://pair` link.
     /// The Mac then asks its user to approve, so this can take up to a minute.
     func pair(with url: URL) async {
         guard let info = PairingInfo(url: url) else { return banner = "Invalid pairing link" }

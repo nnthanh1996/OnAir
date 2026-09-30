@@ -1,5 +1,5 @@
 import AppKit
-import WatchClawKit
+import OnAirKit
 
 /// Turns the app a local request came from into the name and small icon the watch shows.
 @MainActor

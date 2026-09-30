@@ -2,7 +2,7 @@ import AppKit
 import CoreImage.CIFilterBuiltins
 import HostCore
 import SwiftUI
-import WatchClawKit
+import OnAirKit
 
 /// The menu-bar panel: which watches are connected, pairing, and questions waiting for an
 /// answer. Everything to configure lives in the Settings window.
@@ -63,7 +63,7 @@ struct MenuPanel: View {
         HStack(spacing: 10) {
             AppIconView(size: 40)
             VStack(alignment: .leading, spacing: 1) {
-                Text("watchClaw").font(.headline)
+                Text("OnAir").font(.headline)
                 Text(summary).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -124,7 +124,7 @@ struct DevicesList: View {
         VStack(alignment: .leading, spacing: 8) {
             if compact { SectionTitle("Watches") }
             if host.registry.devices.isEmpty {
-                Text("No watch paired yet. Click Pair a device… and scan the code with watchClaw on your iPhone.")
+                Text("No watch paired yet. Click Pair a device… and scan the code with OnAir on your iPhone.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -212,7 +212,7 @@ struct PairingCard: View {
                         .padding(8)
                         .background(.white, in: .rect(cornerRadius: 10))
                 }
-                Text("Scan with watchClaw on your iPhone")
+                Text("Scan with OnAir on your iPhone")
                     .font(.callout.weight(.medium))
                 Text("Expires in \(Text(offer.expiresAt, style: .timer).monospacedDigit())")
                     .font(.caption).foregroundStyle(.secondary)

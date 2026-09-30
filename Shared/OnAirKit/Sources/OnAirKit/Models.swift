@@ -37,7 +37,7 @@ public struct SourceApp: Codable, Sendable, Hashable {
 }
 
 /// A question with options, flowing Mac → watch. Agent proposals, terminal
-/// `watchclaw ask` calls and OpenClaw exec-approvals all become a Prompt.
+/// `onair ask` calls and OpenClaw exec-approvals all become a Prompt.
 public struct Prompt: Codable, Sendable, Hashable, Identifiable {
     public let id: UUID
     /// Who asked: "agent", "cli", "openclaw", …
