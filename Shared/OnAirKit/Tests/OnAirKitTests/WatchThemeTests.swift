@@ -41,9 +41,55 @@ struct WatchThemeTests {
         }
     }
 
+    @Test func everyBuiltInScreenHasAThreeColorSky() {
+        for theme in WatchTheme.builtIns {
+            for state in SkyState.allCases {
+                #expect(theme.screenColors(state).sky?.count == 3, "\(theme.name) \(state)")
+            }
+        }
+    }
+
+    @Test func skyComesFromTheThemeOrIsDerivedFromTheScreenColor() {
+        let classic = WatchTheme.classic.sky(.listening)
+        #expect(classic.top == "#1B4DBF" && classic.mid == "#3F86E0" && classic.horizon == "#A8D2F5")
+
+        // A theme file without skies (every file made before them) still gets one: darker above, lighter below.
+        var plain = WatchTheme.classic
+        plain.colors.listening.sky = nil
+        let derived = plain.sky(.listening)
+        #expect(derived.mid == plain.colors.listening.background)
+        #expect(derived.top.luminance < derived.mid.luminance && derived.mid.luminance < derived.horizon.luminance)
+    }
+
+    @Test func oldThemeFilesWithoutSkiesStillLoad() throws {
+        var object = try json(.classic)
+        var colors = try #require(object["colors"] as? [String: Any])
+        for key in ["listening", "working", "sent", "notConnected", "question"] {
+            var screen = try #require(colors[key] as? [String: Any])
+            screen["sky"] = nil
+            colors[key] = screen
+        }
+        object["colors"] = colors
+        let theme = try WatchTheme.load(data(object))
+        #expect(theme.colors.listening.sky == nil)
+    }
+
+    @Test func aSkyNeedsExactlyThreeColors() {
+        var theme = WatchTheme.classic
+        theme.colors.working.sky = ["#000000", "#111111"]
+        #expect(throws: ThemeError.badSky(screen: "Working")) { try theme.validate() }
+    }
+
+    @Test func darkTextSkiesGetLightGlassAndOnlyOfflineHasStars() {
+        #expect(WatchTheme.paper.sky(.listening).darkText)
+        #expect(!WatchTheme.classic.sky(.listening).darkText)
+        #expect(WatchTheme.classic.sky(.offline).scene == .stars)
+        #expect(WatchTheme.classic.sky(.question).scene == .clouds)
+    }
+
     @Test func unreadableTextOnACapIsRejected() {
         var theme = WatchTheme.classic
-        theme.colors.question.cap = "#1F1F2A"
+        theme.colors.question.cap = "#EEEEF4" // white text on a near-white cap
         #expect(throws: ThemeError.self) { try theme.validate() }
     }
 

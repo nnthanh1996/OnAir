@@ -62,8 +62,12 @@ struct ContentView: View {
 
     var body: some View {
         let mood = model.mood
+        let style = skyStyle(mood: mood)
         ZStack {
-            backdrop(mood: mood)
+            // A shallow cloud bank: the text and options own the screen, the clouds only the very
+            // bottom (and less still under a question's options).
+            SkyBackdrop(style, cloudDepth: model.prompts.isEmpty ? 0.5 : 0.3)
+                .animation(.easeInOut(duration: 0.6), value: style)
             ClockHider()
             if let failed = model.failedChoice {
                 NotSentScreen(label: failed.option.label,
@@ -92,6 +96,7 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $pickingTheme) {
             ThemesPicker(themes: themes) { pickingTheme = false }
         }
+        .environment(\.skyStyle, style)
         .animation(.easeInOut(duration: 0.35), value: mood)
         .animation(.easeInOut(duration: 0.3), value: model.failedChoice)
         .animation(.easeInOut(duration: 0.35), value: model.prompts.first?.id)
@@ -103,16 +108,13 @@ struct ContentView: View {
         }
     }
 
-    /// The dark glass-friendly backdrop, glowing in the color of what's on screen.
-    @ViewBuilder
-    private func backdrop(mood: Mood) -> some View {
-        if model.failedChoice != nil {
-            Backdrop(glow: .red)
-        } else if mood == .working && model.justSent == nil && model.prompts.isEmpty {
-            Backdrop(glow: theme.glow(.working), secondGlow: theme.colors.activity.dropFirst(2).first?.color)
-        } else {
-            Backdrop(glow: theme.glow(mood))
-        }
+    /// The sky for what's on screen: a storm for a failed choice, then the theme's sky for the
+    /// screen (sent, question, or the connection's mood).
+    private func skyStyle(mood: Mood) -> SkyStyle {
+        if model.failedChoice != nil { return .storm }
+        if model.justSent != nil { return SkyStyle(theme: theme, state: .sent) }
+        if !model.prompts.isEmpty { return SkyStyle(theme: theme, state: .question) }
+        return SkyStyle(theme: theme, state: mood.skyState)
     }
 
     private var statusTitle: String {

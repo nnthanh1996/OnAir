@@ -1,10 +1,14 @@
 import AppKit
+import OnAirKit
 import SwiftUI
 
 /// "Apple Watch wants to pair with this Mac", in Liquid Glass like the watch and iPhone apps:
 /// a glass disc with the watch, who's asking, a warning, a countdown, and the choice.
 /// It knows nothing about pairing itself, so it can be drawn (and previewed) on its own.
 struct PairRequestView: View {
+    /// The window's sky: dusk, "ready for boarding" (the Classic theme's question sky).
+    static let style = SkyStyle(theme: .classic, state: .question)
+
     let deviceName: String
     /// When the request is denied automatically; nil shows no countdown.
     let deadline: Date?
@@ -20,13 +24,13 @@ struct PairRequestView: View {
                 Text("PAIRING REQUEST")
                     .font(.caption.weight(.semibold))
                     .tracking(1.4)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color(red: 1, green: 0.72, blue: 0.42))
                 Text("Pair “\(deviceName)”?")
                     .font(.title2.bold())
                     .multilineTextAlignment(.center)
                 Text("This watch will get your Mac's questions and can answer them. Only approve a watch you are pairing right now.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .opacity(0.85)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -61,22 +65,19 @@ struct PairRequestView: View {
         .padding(.top, 40)
         .padding(.bottom, 26)
         .frame(width: 380)
+        .foregroundStyle(Self.style.ink)
+        .environment(\.skyStyle, Self.style)
     }
 
-    /// The watch on a glass disc, with a soft bloom of the accent color behind it.
+    /// The watch in the airplane window, against the dusk sky.
     private var disc: some View {
-        Image(systemName: "applewatch.radiowaves.left.and.right")
-            .font(.system(size: 38, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 92, height: 92)
-            .glassEffect(.clear.tint(.orange.opacity(0.55)), in: .circle)
-            .background {
-                Circle()
-                    .fill(RadialGradient(colors: [.orange.opacity(0.38), .orange.opacity(0)],
-                                         center: .center, startRadius: 20, endRadius: 85))
-                    .frame(width: 170, height: 170)
-            }
-            .accessibilityHidden(true)
+        Porthole(width: 66) {
+            Image(systemName: "applewatch")
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(.white)
+                .shadow(color: .orange.opacity(0.7), radius: 8)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -91,10 +92,10 @@ private struct Countdown: View {
             VStack(spacing: 9) {
                 Label("Denied automatically in \(Int(remaining.rounded(.up))) s", systemImage: "timer")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .opacity(0.85)
                     .monospacedDigit()
                 Capsule()
-                    .fill(.primary.opacity(0.12))
+                    .fill(.white.opacity(0.16))
                     .frame(height: 4)
                     .overlay(alignment: .leading) {
                         GeometryReader { proxy in
@@ -107,7 +108,7 @@ private struct Countdown: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity)
-            .glassEffect(.clear, in: .rect(cornerRadius: 18))
+            .cabinGlass(in: .rect(cornerRadius: 18))
         }
     }
 }
@@ -147,6 +148,7 @@ enum PairRequestPanel {
         hosting.safeAreaRegions = []
         let glass = NSGlassEffectView()
         glass.cornerRadius = 30
+        glass.tintColor = NSColor(PairRequestView.style.sky.glassTint)
         glass.contentView = hosting
         panel.contentView = glass
         panel.setContentSize(size)

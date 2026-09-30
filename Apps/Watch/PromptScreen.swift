@@ -74,10 +74,10 @@ struct PromptScreen: View {
     @State private var crown = 0.0
     @State private var confirming: Option?
     @State private var readingFull = false
-    @Environment(\.watchTheme) private var theme
+    @Environment(\.skyStyle) private var style
 
     var body: some View {
-        let ink = theme.colors.question.foreground.color
+        let ink = style.ink
         VStack(spacing: 3) {
             header
             // The question sits right under the header; the body shows as many lines as fit (up to 3).
@@ -116,7 +116,6 @@ struct PromptScreen: View {
         .padding(.bottom, next == nil ? 12 : 0)
         .overlay(alignment: .leading) { if count > 1 { pageDots(ink: ink) } }
         .ignoresSafeArea()
-        .background(background)
         .sheet(isPresented: $readingFull) { FullQuestion(prompt: prompt) }
         .confirmationDialog(
             "Confirm “\(confirming?.label ?? "")”?", isPresented: .constant(confirming != nil), titleVisibility: .visible
@@ -129,17 +128,8 @@ struct PromptScreen: View {
         }
     }
 
-    /// The theme's question color as a gradient, lighter toward the top, so the glass has depth to refract.
-    private var background: some View {
-        let color = theme.colors.question.background.color
-        return LinearGradient(colors: [color.mix(with: .white, by: 0.22), color], startPoint: .top, endPoint: .bottom)
-            .overlay(RadialGradient(colors: [.white.opacity(0.28), .clear], center: UnitPoint(x: 0.8, y: 0.1),
-                                    startRadius: 0, endRadius: 110))
-            .ignoresSafeArea()
-    }
-
     private var header: some View {
-        let ink = theme.colors.question.foreground.color
+        let ink = style.ink
         return HStack(spacing: 5) {
             AppIcon(app: prompt.app, size: 14, tint: ink)
             if prompt.risk == .high {
@@ -183,12 +173,12 @@ private struct NextRequestPeek: View {
     let count: Int
     let more: Bool
     let action: () -> Void
-    @Environment(\.watchTheme) private var theme
+    @Environment(\.skyStyle) private var style
 
     private let shape = UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20, style: .continuous)
 
     var body: some View {
-        let ink = theme.colors.question.foreground.color
+        let ink = style.ink
         Button(action: action) {
             HStack(spacing: 7) {
                 AppIcon(app: next.app, size: 16, tint: ink)
@@ -233,7 +223,7 @@ struct OptionWheel: View {
     @Binding var crown: Double
     let choose: (Option) -> Void
 
-    @Environment(\.watchTheme) private var theme
+    @Environment(\.skyStyle) private var style
     /// Keeps the Digital Crown on the options rather than the request pager.
     @FocusState private var crownFocused: Bool
     private let visibleRows = 4
@@ -293,22 +283,22 @@ struct OptionWheel: View {
     }
 
     private func row(_ option: Option, focused: Bool, height: Double) -> some View {
-        let ink = theme.colors.question.foreground.color
+        let ink = style.ink
         return HStack(spacing: 8) {
             ZStack {
                 Circle()
                     .fill(focused ? ink : .clear)
-                    .strokeBorder(ink.opacity(focused ? 1 : 0.6), lineWidth: 2)
+                    .strokeBorder(ink.opacity(focused ? 1 : 0.85), lineWidth: 2)
                 if focused {
                     Image(systemName: "checkmark")
                         .font(.system(size: 10, weight: .black))
-                        .foregroundStyle(theme.colors.question.background.color)
+                        .foregroundStyle(style.sky.top.color)
                 }
             }
             .frame(width: focused ? 20 : 13, height: focused ? 20 : 13)
             Text(option.label)
                 .font(.system(size: focused ? 17 : 13, weight: focused ? .bold : .semibold))
-                .foregroundStyle(ink.opacity(focused ? 1 : 0.6))
+                .foregroundStyle(ink.opacity(focused ? 1 : 0.85))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Spacer(minLength: 0)
@@ -327,7 +317,7 @@ struct OptionWheel: View {
 /// The slim glass track on the right edge that shows where the crown is in the list.
 private struct CrownIndicator: View {
     let position: Double
-    @Environment(\.watchTheme) private var theme
+    @Environment(\.skyStyle) private var style
 
     var body: some View {
         GeometryReader { proxy in
@@ -336,7 +326,7 @@ private struct CrownIndicator: View {
             ZStack {
                 Capsule().fill(.white.opacity(0.3)).frame(width: 4, height: height)
                     .glassEffect(.clear, in: .capsule)
-                Capsule().fill(theme.colors.question.foreground.color).frame(width: 4, height: 16)
+                Capsule().fill(style.ink).frame(width: 4, height: 16)
                     .offset(y: (position - 0.5) * (height - 16))
             }
             .position(x: proxy.size.width - 10, y: top + height / 2)

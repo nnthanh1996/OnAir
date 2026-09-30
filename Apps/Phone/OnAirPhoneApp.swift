@@ -28,7 +28,8 @@ struct OnAirPhoneApp: App {
             .environment(\.watchTheme, library.selected)
             .tint(library.selected.accent)
             .fontDesign(library.selected.font.design)
-            .preferredColorScheme(.dark) // the Liquid Glass look is built on dark, like the watch
+            // White status bar and controls on a dark sky, dark ones on a pale theme like Paper.
+            .preferredColorScheme(library.selected.sky(.listening).darkText ? .light : .dark)
             .task {
                 library.onSelect = { bridge.sendTheme($0) }
                 bridge.onThemeChosen = { library.select($0) } // the watch's own picker chose one
@@ -69,41 +70,42 @@ struct OnAirPhoneApp: App {
     }
 }
 
-/// How to pair: the watch in a glass disc, the three steps on a glass card, and the two ways
-/// to hand the Mac's pairing code to the watch. The latest attempt's status shows under the steps.
+/// How to pair: the watch in the airplane window against a dusk sky ("ready for boarding"),
+/// the three steps on a pane of cabin glass, and the two ways to hand the Mac's pairing code
+/// to the watch. The latest attempt's status shows under the steps.
 struct PairingView: View {
     let bridge: WatchBridge
     @State private var scanning = false
     @Environment(\.watchTheme) private var theme
 
     var body: some View {
-        NavigationStack {
+        SkyScreen(theme: theme, state: .question) {
             ScrollView {
-                VStack(spacing: 20) {
-                    Image(systemName: "applewatch")
-                        .font(.system(size: 50, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 116, height: 116)
-                        .glassEffect(.clear.tint(.white.opacity(0.12)), in: .circle)
-                        .padding(.top, 24)
+                VStack(spacing: 24) {
+                    Porthole(width: 124) {
+                        Image(systemName: "applewatch")
+                            .font(.system(size: 44, weight: .medium))
+                            .shadow(color: theme.accent.opacity(0.7), radius: 12)
+                    }
+                    .padding(.top, 32)
 
                     VStack(spacing: 8) {
                         Text("Pair your Apple Watch").font(.title.bold())
                         Text("Connect it to OnAir on your Mac. You approve the pairing there.")
-                            .foregroundStyle(.secondary)
+                            .opacity(0.85)
                     }
                     .multilineTextAlignment(.center)
 
                     VStack(spacing: 0) {
                         step(1, "Open OnAir on your Mac")
-                        Divider().padding(.leading, 54)
+                        Divider().overlay(.white.opacity(0.2)).padding(.leading, 54)
                         step(2, "Click **Pair a device…** in the menu bar")
-                        Divider().padding(.leading, 54)
+                        Divider().overlay(.white.opacity(0.2)).padding(.leading, 54)
                         step(3, "Scan the code it shows")
                     }
                     .padding(.vertical, 4)
                     .frame(maxWidth: .infinity)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                    .cabinGlass(in: .rect(cornerRadius: 28))
 
                     StatusView(status: bridge.status)
                 }
@@ -111,15 +113,14 @@ struct PairingView: View {
                 .padding(.bottom, 24)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .safeAreaInset(edge: .bottom) { actions }
-            .background(Backdrop(glow: theme.accent))
-            .sheet(isPresented: $scanning) {
-                QRScanner { link in
-                    scanning = false
-                    bridge.send(link)
-                }
-                .ignoresSafeArea()
+        }
+        .safeAreaInset(edge: .bottom) { actions }
+        .sheet(isPresented: $scanning) {
+            QRScanner { link in
+                scanning = false
+                bridge.send(link)
             }
+            .ignoresSafeArea()
         }
     }
 
@@ -127,9 +128,8 @@ struct PairingView: View {
         HStack(spacing: 14) {
             Text("\(number)")
                 .font(.subheadline.bold())
-                .foregroundStyle(theme.accent)
                 .frame(width: 26, height: 26)
-                .background(theme.accent.opacity(0.22), in: .circle)
+                .background(.white.opacity(0.22), in: .circle)
             Text(text)
             Spacer(minLength: 0)
         }

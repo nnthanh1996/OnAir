@@ -11,12 +11,13 @@ struct ThemesPicker: View {
 
     var body: some View {
         let all = themes.available
+        let style = SkyStyle(theme: themes.theme, state: .listening)
         ZStack {
-            Backdrop(glow: themes.theme.accent)
+            SkyBackdrop(style)
             VStack(spacing: 0) {
                 Text("Themes")
                     .font(.system(size: 13, weight: .semibold))
-                    .opacity(0.6)
+                    .opacity(0.8)
                     .padding(.top, 6)
                 ScrollView {
                     VStack(spacing: 6) {
@@ -33,7 +34,8 @@ struct ThemesPicker: View {
                 .digitalCrownRotation($crownValue)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(style.ink)
+        .environment(\.skyStyle, style)
         .onAppear { focused = true }
         .accessibilityAction(.escape, dismiss)
     }
@@ -45,11 +47,14 @@ struct ThemesPicker: View {
             dismiss()
         } label: {
             HStack(spacing: 10) {
-                Circle()
-                    .fill(theme.accent)
-                    .frame(width: 22, height: 22)
-                    .overlay(Image(systemName: theme.icons.mac.systemName).font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(theme.onAccent))
+                // The theme as a little window on its own sky.
+                let sky = theme.sky(.listening)
+                Capsule()
+                    .fill(sky.gradient)
+                    .frame(width: 20, height: 27)
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.6), lineWidth: 1))
+                    .overlay(Image(systemName: theme.icons.mac.systemName).font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(theme.screenColors(.listening).foreground.color))
                 Text(theme.name)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)

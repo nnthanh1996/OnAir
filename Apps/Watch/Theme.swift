@@ -14,14 +14,14 @@ enum Mood: Hashable {
     case chosen
 }
 
-extension WatchTheme {
-    /// The colors for the screen showing `mood`.
-    func screen(_ mood: Mood) -> ScreenColors {
-        switch mood {
-        case .dormant: colors.notConnected
-        case .idle: colors.listening
-        case .working: colors.working
-        case .chosen: colors.sent
+extension Mood {
+    /// Which of the theme's skies this mood flies in.
+    var skyState: SkyState {
+        switch self {
+        case .dormant: .offline
+        case .idle: .listening
+        case .working: .working
+        case .chosen: .sent
         }
     }
 }
@@ -75,48 +75,5 @@ final class ThemeStore {
         guard theme.id != self.theme.id, let data = try? theme.fileData() else { return }
         apply(data)
         onChoose?(theme.id)
-    }
-}
-
-/// The Liquid Glass look: every screen is near-black with a soft glow of the state's color,
-/// so glass surfaces on top have something to refract.
-struct Backdrop: View {
-    let glow: Color
-    /// A second, offset glow (the working screen blends two activity colors).
-    var secondGlow: Color?
-
-    var body: some View {
-        ZStack {
-            Color(white: 0.04)
-            RadialGradient(colors: [glow, glow.opacity(0)], center: UnitPoint(x: 0.5, y: 0.34), startRadius: 0, endRadius: 190)
-            if let secondGlow {
-                RadialGradient(colors: [secondGlow.opacity(0.8), secondGlow.opacity(0)],
-                               center: UnitPoint(x: 0.75, y: 0.6), startRadius: 0, endRadius: 150)
-            }
-        }
-        .ignoresSafeArea()
-    }
-}
-
-extension WatchTheme {
-    /// The glow color behind the screen showing `mood` (the accent when that screen's color is
-    /// too dark to glow, e.g. Midnight's listening screen).
-    func glow(_ mood: Mood) -> Color {
-        switch mood {
-        case .working: colors.activity.dropFirst().first?.color ?? glow(from: screen(mood).background)
-        default: glow(from: screen(mood).background)
-        }
-    }
-}
-
-/// A glass disc holding the screen's symbol: the app icon, the Mac, a check or a cross.
-struct GlassDisc<Content: View>: View {
-    var size: CGFloat = 76
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        content
-            .frame(width: size, height: size)
-            .glassEffect(.clear.tint(.white.opacity(0.12)), in: .circle)
     }
 }

@@ -2,66 +2,73 @@ import SwiftUI
 import UniformTypeIdentifiers
 import OnAirKit
 
-/// Choose, share, import and remove OnAir themes, as a grid of little watches drawn in each
-/// theme. The chosen one syncs to the watch. Long-press a card to share it (or remove an
-/// installed one).
+/// Choose, share, import and remove OnAir themes. Each theme is a little airplane window on its
+/// own sky (its time of day). The chosen one syncs to the watch. Long-press a card to share it
+/// (or remove an installed one).
 struct ThemesView: View {
     let library: ThemeLibrary
     @State private var importing = false
     @State private var problem: String?
 
-    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
     var body: some View {
-        NavigationStack {
+        SkyScreen(theme: library.selected, state: .listening) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Your watch uses the selected theme.").foregroundStyle(.secondary)
-                    LazyVGrid(columns: columns, spacing: 12) {
+                VStack(spacing: 22) {
+                    VStack(spacing: 6) {
+                        Text("Themes").font(.largeTitle.bold())
+                        Text("Pick the sky your watch flies through.").opacity(0.85)
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 28)
+
+                    LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(library.all) { card($0) }
                         addCard
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
             }
-            .background(Backdrop(glow: library.selected.accent.opacity(0.8), center: UnitPoint(x: 0.85, y: 0.05)))
-            .navigationTitle("Themes")
-            .toolbar {
-                Button("Import", systemImage: "square.and.arrow.down") { importing = true }
-            }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.onAirTheme, .json]) { result in
-                guard case .success(let url) = result else { return }
-                install(from: url)
-            }
-            .alert("Couldn't install theme", isPresented: .constant(problem != nil)) {
-                Button("OK") { problem = nil }
-            } message: {
-                Text(problem ?? "")
-            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.onAirTheme, .json]) { result in
+            guard case .success(let url) = result else { return }
+            install(from: url)
+        }
+        .alert("Couldn't install theme", isPresented: .constant(problem != nil)) {
+            Button("OK") { problem = nil }
+        } message: {
+            Text(problem ?? "")
         }
     }
 
     private func card(_ theme: WatchTheme) -> some View {
         let selected = theme.id == library.selectedID
+        let preview = SkyStyle(theme: theme, state: .listening)
         return Button { library.select(theme.id) } label: {
-            VStack(spacing: 8) {
-                MiniWatch(theme: theme)
-                HStack(spacing: 6) {
-                    Text(theme.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent)
-                    }
+            VStack(spacing: 12) {
+                Porthole(width: 60) {
+                    Image(systemName: theme.icons.mac.systemName)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(preview.ink)
                 }
-                Text("\(theme.font.rawValue.capitalized) · \(theme.icons.mac.rawValue.capitalized)")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .environment(\.skyStyle, preview) // the window shows the theme's own sky
+                VStack(spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(theme.name).font(.headline).lineLimit(1)
+                        if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent) }
+                    }
+                    Text("\(theme.font.rawValue.capitalized) · \(theme.icons.mac.rawValue.capitalized)")
+                        .font(.caption).opacity(0.8).lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
+            .padding(.vertical, 18)
             .padding(.horizontal, 10)
-            .glassEffect(selected ? .regular.tint(theme.accent.opacity(0.15)) : .regular, in: .rect(cornerRadius: 24))
+            .cabinGlass(in: .rect(cornerRadius: 28))
             .overlay {
-                if selected { RoundedRectangle(cornerRadius: 24).strokeBorder(theme.accent, lineWidth: 2) }
+                if selected { RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.95), lineWidth: 2) }
             }
         }
         .buttonStyle(.plain)
@@ -81,16 +88,15 @@ struct ThemesView: View {
     private var addCard: some View {
         Button { importing = true } label: {
             VStack(spacing: 8) {
-                Image(systemName: "plus.circle").font(.title2)
-                Text("Add a theme").font(.subheadline.weight(.semibold))
-                Text("Open a .onairtheme file").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "plus.circle").font(.title)
+                Text("Add a theme").font(.headline)
+                Text("Open an .onairtheme file").font(.caption).opacity(0.8)
                     .multilineTextAlignment(.center)
             }
-            .foregroundStyle(.white.opacity(0.7))
-            .frame(maxWidth: .infinity, minHeight: 160)
+            .frame(maxWidth: .infinity, minHeight: 168)
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.25),
-                                                                       style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
+            .background(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(.white.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
         }
         .buttonStyle(.plain)
     }

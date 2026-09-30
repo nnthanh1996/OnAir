@@ -67,6 +67,8 @@ struct MenuPanel: View {
                 Text(summary).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            OnAirChip(live: (host.router?.connected.count ?? 0) > 0)
+                .environment(\.skyStyle, SkyStyle(theme: .classic, state: .listening))
             if host.activity.isWorking {
                 Label("Agent working", systemImage: "circle.hexagongrid.fill")
                     .font(.caption)
