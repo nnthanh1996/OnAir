@@ -43,12 +43,14 @@ final class ThemeStore {
     var available: [WatchTheme] { WatchTheme.builtIns + installed }
 
     init() {
-        theme = UserDefaults.standard.data(forKey: Self.key).flatMap { try? WatchTheme.load($0) } ?? .classic
+        // A theme that has since been archived (chosen before the weather themes) gives way to the default.
+        theme = UserDefaults.standard.data(forKey: Self.key).flatMap { try? WatchTheme.load($0) }
+            .flatMap { stored in WatchTheme.archived.contains { $0.id == stored.id } ? nil : stored } ?? .cloudy
         installed = (UserDefaults.standard.array(forKey: Self.installedKey) as? [Data] ?? [])
             .compactMap { try? WatchTheme.load($0) }
         #if DEBUG
         // Preview a built-in theme without the phone:
-        //   xcrun simctl launch <watch> com.alannguyen.onair.watch -themePreview onair.midnight
+        //   xcrun simctl launch <watch> com.alannguyen.onair.watch -themePreview onair.thunder
         if let id = UserDefaults.standard.string(forKey: "themePreview"),
            let preview = WatchTheme.builtIns.first(where: { $0.id == id }) {
             theme = preview

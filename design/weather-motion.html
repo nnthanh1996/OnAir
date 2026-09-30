@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OnAir weather motion</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: #0d0e14; color: #e9ecf4;
+    font: 15px/1.4 -apple-system, "SF Pro Text", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; padding: 48px 16px 64px;
+  }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 6px; text-align: center; letter-spacing: .2px; }
+  p.sub { margin: 0 0 40px; color: #8b91a3; text-align: center; max-width: 520px; }
+  .row { display: flex; gap: 56px; flex-wrap: wrap; justify-content: center; }
+  .cell { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+  .cell h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 1.6px; text-transform: uppercase; color: #8b91a3; }
+  .stage { width: 333px; height: 397px; }
+  .watch {
+    width: 208px; height: 248px; position: relative; transform: scale(1.6); transform-origin: 0 0;
+    border-radius: 40px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.06);
+  }
+  .watch canvas { position: absolute; inset: 0; width: 208px; height: 248px; display: block; }
+  .t, .d { position: absolute; left: 0; width: 208px; text-align: center; color: #fff; transition: opacity .35s ease; }
+  .t { top: 158px; font-size: 16px; font-weight: 700; letter-spacing: .1px; }
+  .d { top: 182px; font-size: 11px; color: rgba(255,255,255,.88); }
+  .fade { opacity: 0; }
+  .ctl { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  button {
+    font: inherit; font-size: 13px; color: #c9cee0; background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.10); border-radius: 999px; padding: 7px 14px; cursor: pointer;
+    transition: background .25s ease, color .25s ease, border-color .25s ease;
+  }
+  button:hover { background: rgba(255,255,255,.10); }
+  button[aria-pressed="true"] { background: rgba(255,255,255,.92); color: #11131a; border-color: transparent; }
+  button.strike { border-color: rgba(190,200,255,.4); color: #cfd8ff; }
+  button.strike:hover { background: rgba(190,200,255,.12); }
+  .note { margin-top: 44px; color: #6c7286; font-size: 12px; text-align: center; max-width: 560px; }
+  @media (max-width: 480px) { .stage { transform: scale(.9); transform-origin: top center; margin-bottom: -40px; } }
+</style>
+</head>
+<body>
+<h1>OnAir · weather motion</h1>
+<p class="sub">Live prototype of the four weather themes. Switch the watch state to see the scene settle, brighten or clear.</p>
+<div class="row" id="row"></div>
+<p class="note">Timing is real-time and eased: strikes pre-glow inside the cloud for 0.7s, flash twice (about 80ms apart) and decay over roughly a second; rain has three depths, ripples on the mist line and drops that gather and slide on the pane. Reduced-motion turns off flashes and slows the rain.</p>
+
+<script>
+(() => {
+  const W = 208, H = 248, Z = 1.6;
+  const DPR = Math.min(window.devicePixelRatio || 1, 2), S = DPR * Z;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const mix = (a, b, t) => { const A = hex(a), B = hex(b); return `rgb(${A.map((v, i) => Math.round(lerp(v, B[i], t))).join(',')})`; };
+
+  function rr(c, x, y, w, h, r) {
+    c.beginPath();
+    if (c.roundRect) c.roundRect(x, y, w, h, r);
+    else { c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  }
+  function blob(c, x, y, rx, ry, rgb, a) {
+    if (a <= 0.003) return;
+    c.save(); c.translate(x, y); c.scale(1, ry / rx);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, `rgba(${rgb},${clamp(a)})`); g.addColorStop(1, `rgba(${rgb},0)`);
+    c.fillStyle = g; c.beginPath(); c.arc(0, 0, rx, 0, Math.PI * 2); c.fill(); c.restore();
+  }
+  function sky(c, pal, cl) {
+    const g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, mix(pal.a[0], pal.c[0], cl)); g.addColorStop(.55, mix(pal.a[1], pal.c[1], cl)); g.addColorStop(1, mix(pal.a[2], pal.c[2], cl));
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+  }
+
+  /* ---------------- THUNDER ---------------- */
+  const THUNDER_STATES = {
+    Listening: { i: .5, gap: [6, 10] }, Working: { i: 1, gap: [2.4, 4.4] },
+    Question: { i: .5, gap: [7, 11] }, Sent: { i: .1, gap: null }
+  };
+  function jag(a, b, disp, depth) {
+    let p = [a, b];
+    for (let d = 0; d < depth; d++) {
+      const n = [p[0]];
+      for (let i = 0; i < p.length - 1; i++) n.push([(p[i][0] + p[i + 1][0]) / 2 + rnd(-disp, disp), (p[i][1] + p[i + 1][1]) / 2], p[i + 1]);
+      p = n; disp *= .55;
+    }
+    return p;
+  }
+  function genBolt() {
+    const x0 = rnd(84, 124), pts = jag([x0, -6], [x0 + rnd(-38, 10), rnd(150, 185)], 26, 4), br = [];
+    for (let b = 0; b < 2; b++) {
+      const s = pts[Math.floor(rnd(pts.length * .25, pts.length * .7))], dir = Math.random() < .5 ? -1 : 1;
+      br.push(jag(s, [s[0] + dir * rnd(22, 42), s[1] + rnd(40, 80)], 10, 3));
+    }
+    return [pts, ...br];
+  }
+  function thunder() {
+    const pal = { a: ['#1A1230', '#33264F', '#54447A'], c: ['#4A3A78', '#8A78B8', '#E4C4C4'] };
+    let clock = 0, next = rnd(1.5, 3), strike = null, bolt = null, env = 0, pre = 0, tail = 0, boltA = 0;
+    function begin() { strike = { t0: clock + .7 }; bolt = genBolt(); }
+    return {
+      accent: '#FFD84A', action: '⚡ Strike',
+      details: { Listening: 'Say “Ask OnAir” to Siri', Working: 'Claude is editing 3 files', Question: 'Allow Claude to run tests?', Sent: 'Claude has your answer' },
+      strikeNow() { if (!reduce && !strike) begin(); },
+      get env() { return env; },
+      update(dt, k, state) {
+        clock += dt;
+        const cfg = THUNDER_STATES[state];
+        if (!strike && cfg.gap && !reduce) { next -= dt; if (next <= 0) begin(); }
+        pre = tail = env = boltA = 0;
+        if (strike) {
+          const d = clock - strike.t0;
+          if (d < 0) pre = smooth(1 + d / .7);
+          else {
+            const p1 = Math.exp(-d / .11), p2 = d > .15 ? .72 * Math.exp(-(d - .15) / .14) : 0;
+            env = Math.max(p1, p2); tail = .55 * Math.exp(-d / .75);
+            boltA = d < .7 ? Math.max(Math.exp(-d / .09), d > .15 ? .8 * Math.exp(-(d - .15) / .11) : 0) : 0;
+          }
+          if (d > 2.2) { strike = null; bolt = null; next = cfg.gap ? rnd(...cfg.gap) : 3; }
+        }
+      },
+      scene(c, t, k) {
+        const cl = k.clear, dk = 1 - .5 * cl;
+        sky(c, pal, cl);
+        const d1 = Math.sin(t * .07) * 14, d2 = Math.sin(t * .05 + 2) * 20;
+        blob(c, -20 + d1, -6, 170, 70, '14,9,28', .95 * dk);
+        blob(c, 40 + d2, 30, 95, 48, '44,32,78', .9 * dk);
+        blob(c, 150 - d1, 20, 90, 55, '32,24,62', .9 * dk);
+        const glow = (.14 + .05 * Math.sin(t * .6) + .5 * pre + .55 * tail + .8 * env) * (1 - cl);
+        blob(c, 100, 52, 105, 52, '176,146,245', glow * (.6 + .5 * k.i));
+        blob(c, 30 + d2 * .5, 236, 125, 52, '26,20,48', .9 * (1 - .6 * cl));
+        blob(c, 170 - d1, 242, 115, 46, '20,14,38', .85 * (1 - .6 * cl));
+        blob(c, 110, 215, 150, 62, '255,206,150', .75 * cl);
+        if (bolt && boltA > .01) {
+          c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+          for (const [w, a, col] of [[12, .10, '255,216,74'], [6, .26, '255,216,74'], [2.6, .85, '255,243,176'], [1.1, 1, '255,255,255']]) {
+            c.lineWidth = w; c.strokeStyle = `rgba(${col},${a * boltA})`;
+            bolt.forEach((p, i) => { c.lineWidth = i ? w * .6 : w; c.beginPath(); p.forEach(([x, y], j) => j ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); });
+          }
+          c.restore();
+        }
+        const wash = .3 * env + .07 * tail;
+        if (wash > .003) { c.fillStyle = `rgba(255,240,190,${wash})`; c.fillRect(0, 0, W, H); }
+      },
+      pane() {}, rim() { return env > .02 ? { color: '255,240,170', a: env } : null; }
+    };
+  }
+
+  /* ---------------- RAINING ---------------- */
+  const RAIN_STATES = { Listening: { i: .4 }, Working: { i: 1 }, Question: { i: .4 }, Sent: { i: .05 } };
+  function rain() {
+    const pal = { a: ['#22384A', '#456378', '#8FAAB8'], c: ['#4A6A80', '#88AABA', '#E2EEEC'] };
+    const layers = [
+      { n: 46, sp: 95, len: 8, a: .22, w: .7 }, { n: 30, sp: 175, len: 15, a: .38, w: 1.1 }, { n: 14, sp: 310, len: 26, a: .55, w: 1.6 }
+    ].map(L => ({ ...L, p: Array.from({ length: L.n }, () => ({ x: rnd(-20, W + 20), y: rnd(-30, H) })) }));
+    let clock = 0, ripples = [], drops = [], spawnR = 0, spawnD = 0, inten = .4;
+    const PANE = { x0: 76, x1: 132, y0: 44, y1: 136 };
+    return {
+      accent: '#4FD1C5',
+      details: { Listening: 'Say “Ask OnAir” to Siri', Working: 'Claude is editing 3 files', Question: 'Allow Claude to run tests?', Sent: 'Claude has your answer' },
+      strikeNow() {},
+      update(dt, k) {
+        clock += dt; inten = k.i; const m = reduce ? .3 : 1, dm = dt * m;
+        const wind = Math.sin(clock * .25) * .04 + .2;
+        for (const L of layers) {
+          const cnt = Math.round(L.n * clamp(inten)); L.cnt = cnt;
+          for (let i = 0; i < cnt; i++) {
+            const q = L.p[i]; q.y += L.sp * (.85 + .3 * inten) * dm; q.x -= L.sp * wind * .0 * dm;
+            if (q.y > H + 20) { q.y -= H + 60; q.x = rnd(-20, W + 30); }
+          }
+          L.wind = wind;
+        }
+        spawnR += dm * (7 * inten) * (1 - k.clear);
+        while (spawnR > 1) { spawnR--; ripples.push({ x: rnd(10, W - 10), y: rnd(214, 238), t: 0, big: rnd(6, 11) }); }
+        ripples.forEach(r => r.t += dm / .95); ripples = ripples.filter(r => r.t < 1);
+        spawnD += dm * (.5 + 1.6 * inten) * (1 - k.clear);
+        while (spawnD > 1) { spawnD--; if (drops.length < 3 + 6 * inten) drops.push({ x: rnd(PANE.x0, PANE.x1), y: rnd(PANE.y0, PANE.y0 + 46), r: .7, th: rnd(2.6, 3.9), g: rnd(.5, 1.1), slide: false, vy: 0, sd: rnd(0, 9), trail: [] }); }
+        for (const d of drops) {
+          if (!d.slide) { d.r += d.g * dm * (.5 + inten); if (d.r >= d.th) d.slide = true; }
+          else {
+            const ph = Math.sin(clock * 2.1 + d.sd), target = ph > -.15 ? 20 + 16 * (ph + .15) : 2;
+            d.vy += (target - d.vy) * dt * 4; d.y += d.vy * dm; d.r = Math.max(1.6, d.r - dm * .05);
+            const last = d.trail[d.trail.length - 1];
+            if (!last || d.y - last.y > 1.4) { d.trail.push({ x: d.x + Math.sin(d.y * .35 + d.sd) * .3, y: d.y }); if (d.trail.length > 70) d.trail.shift(); }
+          }
+        }
+        drops = drops.filter(d => d.y < PANE.y1 + 10 && (k.clear < .9 || d.slide));
+      },
+      scene(c, t, k) {
+        const cl = k.clear;
+        sky(c, pal, cl);
+        const d1 = Math.sin(t * .06) * 16, d2 = Math.sin(t * .045 + 1.5) * 20;
+        blob(c, -30 + d1, -10, 175, 72, '28,40,54', .95 * (1 - .65 * cl));
+        blob(c, 60 + d2, 24, 95, 46, '58,80,98', .82 * (1 - .65 * cl));
+        blob(c, 160 - d1, 14, 92, 52, '46,66,84', .85 * (1 - .65 * cl));
+        blob(c, 100, 232, 170, 64, '210,226,232', (.5 + .1 * Math.sin(t * .5)) * (1 + .3 * k.i));
+        blob(c, 110, 210, 150, 60, '255,240,200', .85 * cl);
+        c.save(); c.lineCap = 'round';
+        for (const L of layers) {
+          c.lineWidth = L.w; c.strokeStyle = `rgba(255,255,255,${L.a * (1 - .8 * cl)})`; c.beginPath();
+          for (let i = 0; i < L.cnt; i++) { const q = L.p[i]; c.moveTo(q.x, q.y); c.lineTo(q.x + L.wind * L.len, q.y - L.len); }
+          c.stroke();
+        }
+        c.lineWidth = .8;
+        for (const r of ripples) {
+          const e = 1 - Math.pow(1 - r.t, 3), a = .38 * (1 - r.t) * (1 - cl);
+          c.strokeStyle = `rgba(255,255,255,${a})`; c.beginPath(); c.ellipse(r.x, r.y, 2 + r.big * e, (2 + r.big * e) * .3, 0, 0, Math.PI * 2); c.stroke();
+        }
+        c.restore();
+      },
+      pane(c, k) {
+        const fade = 1 - k.clear;
+        c.save(); c.lineCap = 'round';
+        for (const d of drops) {
+          const n = d.trail.length;
+          for (let i = 1; i < n; i++) {
+            c.strokeStyle = `rgba(255,255,255,${.28 * (i / n) * fade})`; c.lineWidth = Math.max(.5, d.r * .5 * (i / n) + .2);
+            c.beginPath(); c.moveTo(d.trail[i - 1].x, d.trail[i - 1].y); c.lineTo(d.trail[i].x, d.trail[i].y); c.stroke();
+          }
+        }
+        for (const d of drops) {
+          c.save(); c.globalAlpha = fade; c.translate(d.x, d.y); c.scale(.82, 1.12);
+          const g = c.createRadialGradient(-d.r * .3, -d.r * .35, d.r * .05, 0, 0, d.r);
+          g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(.35, 'rgba(255,255,255,.18)'); g.addColorStop(1, 'rgba(255,255,255,.07)');
+          c.fillStyle = g; c.beginPath(); c.arc(0, 0, d.r, 0, Math.PI * 2); c.fill();
+          c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = .5; c.stroke(); c.restore();
+        }
+        c.restore();
+      },
+      rim(k) { return k.i > .8 ? { color: '79,209,197', a: .35 * k.i } : null; }
+    };
+  }
+
+  /* ---------------- CLOUDY ---------------- */
+  const CLOUDY_STATES = { Listening: { i: .5 }, Working: { i: 1 }, Question: { i: .5 }, Sent: { i: .3 } };
+  function cloudy() {
+    const NOON = ['#6C84A6', '#9FB2C8', '#DCE4EE'], WARM = ['#55648F', '#E39A86', '#F8D3A6'];
+    const CYCLE = 44;                                   // seconds for one sunrise -> sunset
+    const LAYERS = [
+      { n: 4, y: [16, 70], sc: [.5, .7], sp: [3, 5], a: .55 },
+      { n: 4, y: [60, 130], sc: [.8, 1.05], sp: [7, 10], a: .8 },
+      { n: 3, y: [140, 215], sc: [1.25, 1.6], sp: [13, 18], a: .95 }
+    ];
+    const clouds = [], SPAN = W + 260;
+    LAYERS.forEach((L, li) => { for (let i = 0; i < L.n; i++) clouds.push({ li, x: i / L.n * SPAN + rnd(-30, 30), y: rnd(...L.y), sc: rnd(...L.sc), sp: rnd(...L.sp), a: L.a }); });
+    const PUFF = [[-24, 5, 26, 16], [-2, -5, 32, 22], [24, 3, 27, 17], [0, 10, 44, 13]];
+    const mrgb = (A, B, t) => A.map((v, i) => Math.round(lerp(v, B[i], t))).join(',');
+    let clock = 0, drift = 0, gust = 1, tod = .28, target = null;
+    const setTime = s => { target = s; };
+    return {
+      accent: '#BCD0EA',
+      details: { Listening: 'Say “Ask OnAir” to Siri', Working: 'Claude is editing 3 files', Question: 'Allow Claude to run tests?', Sent: 'Claude has your answer' },
+      extras: [{ label: 'Sunrise', fn: () => setTime(.08) }, { label: 'Noon', fn: () => setTime(.5) }, { label: 'Sunset', fn: () => setTime(.92) }, { label: 'Auto', fn: () => setTime(null) }],
+      strikeNow() {}, rim() { return null; }, pane() {},
+      update(dt, k) {
+        const m = reduce ? .25 : 1; clock += dt * m;
+        gust += ((.8 + 1.1 * k.i) - gust) * (1 - Math.exp(-dt * 1.2)); drift += dt * m * gust;
+        if (target === null) tod = (tod + dt * m / CYCLE) % 1; else tod += (target - tod) * (1 - Math.exp(-dt * 2.2));
+      },
+      scene(c, t, k) {
+        const s = clamp(tod), u = clamp((s - .08) / .84), hgt = Math.sin(Math.PI * u), w = 1 - Math.pow(hgt, .55);
+        const dim = .55 + .45 * smooth(Math.min(s, 1 - s) / .12);
+        const g = c.createLinearGradient(0, 0, 0, H);
+        [0, .55, 1].forEach((p, i) => g.addColorStop(p, mix(NOON[i], WARM[i], w)));
+        c.fillStyle = g; c.fillRect(0, 0, W, H);
+        const sx = W * u, sy = H * (1 - hgt), sun = mrgb([255, 250, 235], [255, 150, 92], w);
+        blob(c, sx, sy, 150, 150, sun, (.5 + .3 * k.clear) * (.4 + .6 * dim));
+        blob(c, sx, sy, 70, 70, sun, .65 + .25 * k.clear);
+        const body = mrgb([238, 243, 250], [255, 206, 170], w * .8), shade = mrgb([96, 110, 134], [150, 108, 122], w);
+        const draw = cl => {
+          const x = (((cl.x + cl.sp * drift) % SPAN) + SPAN) % SPAN - 130, y = cl.y + Math.sin(t * .2 + cl.x) * 2;
+          const a = cl.a * (1 - .5 * k.clear), sc = cl.sc;
+          for (const [dx, dy, rx, ry] of PUFF) blob(c, x + dx * sc, y + dy * sc, rx * sc, ry * sc, body, a * .9);
+          blob(c, x, y + 12 * sc, 46 * sc, 11 * sc, shade, a * .5);
+          const prox = clamp(1 - Math.hypot(x - sx, y - sy) / 130);
+          blob(c, x + Math.sign(sx - x) * 10 * sc, y - 8 * sc, 26 * sc, 15 * sc, sun, a * .6 * (.25 + prox));
+        };
+        clouds.filter(q => q.li === 0).forEach(draw);
+        clouds.filter(q => q.li > 0).forEach(draw);
+        blob(c, 110, 252, 210, 62, mrgb([255, 255, 255], [255, 214, 176], w), .55);
+        if (dim < 1) { c.fillStyle = `rgba(10,16,34,${(1 - dim) * .45})`; c.fillRect(0, 0, W, H); }
+        blob(c, sx, sy, 40, 40, sun, .5);
+        c.fillStyle = `rgba(${sun},.95)`; c.beginPath(); c.arc(sx, sy, 26, 0, 6.3); c.fill();
+      }
+    };
+  }
+
+  /* ---------------- MID NIGHT ---------------- */
+  const NIGHT_STATES = { Listening: { i: .5, gap: [9, 15] }, Working: { i: 1, gap: [2.5, 4.5] }, Question: { i: .5, gap: [12, 18] }, Sent: { i: .2, gap: null } };
+  function night() {
+    const pal = { a: ['#050A1F', '#0E1B47', '#24397A'], c: ['#0A1236', '#213A80', '#6C7FB8'] };
+    const stars = Array.from({ length: 80 }, () => ({ x: rnd(0, W), y: rnd(0, 200), r: rnd(.4, 1.3), s: rnd(.4, 1.4), p: rnd(0, 6.3), a: rnd(.5, 1) }));
+    let clock = 0, next = rnd(2, 4), shoot = null;
+    const start = () => { shoot = { t: 0, x: rnd(20, 110), y: rnd(10, 60), dur: 1 }; };
+    return {
+      accent: '#AFC3FF',
+      details: { Listening: 'Say “Ask OnAir” to Siri', Working: 'Claude is editing 3 files', Question: 'Allow Claude to run tests?', Sent: 'Claude has your answer' },
+      action: '✦ Shooting star', strikeNow() { if (!reduce && !shoot) start(); }, rim() { return null; }, pane() {},
+      update(dt, k, state) {
+        clock += dt * (reduce ? .3 : 1);
+        const cfg = NIGHT_STATES[state];
+        if (shoot) { shoot.t += dt / shoot.dur; if (shoot.t >= 1) { shoot = null; next = cfg.gap ? rnd(...cfg.gap) : 5; } }
+        else if (cfg.gap && !reduce) { next -= dt; if (next <= 0) start(); }
+      },
+      scene(c, t, k) {
+        const cl = k.clear; sky(c, pal, cl);
+        blob(c, 110, 236, 190, 70, '255,180,140', .6 * cl);
+        const tw = 1 - .85 * cl;
+        for (const s of stars) {
+          const a = s.a * (.55 + .45 * Math.sin(clock * s.s + s.p)) * tw;
+          c.fillStyle = `rgba(226,234,255,${a})`; c.beginPath(); c.arc(s.x, s.y, s.r, 0, 6.3); c.fill();
+          if (s.r > 1) blob(c, s.x, s.y, 4, 4, '175,195,255', .25 * a);
+        }
+        blob(c, 40 + Math.sin(t * .04) * 22, 96, 120, 26, '90,116,190', .22 * (1 - cl));
+        blob(c, 170 - Math.sin(t * .05) * 22, 150, 110, 24, '90,116,190', .2 * (1 - cl));
+        const mx = 174 + Math.sin(t * .03) * 3, my = 36 + Math.sin(t * .05) * 2, breathe = .5 + .08 * Math.sin(t * .8);
+        blob(c, mx, my, 92, 92, '175,195,255', breathe * (1 - .5 * cl));
+        c.save(); c.beginPath(); c.rect(0, 0, W, H); c.arc(mx + 10, my - 7.5, 22, 0, 6.3); c.clip('evenodd');
+        c.fillStyle = '#E9EEFF'; c.beginPath(); c.arc(mx, my, 24, 0, 6.3); c.fill(); c.restore();
+        if (shoot) {
+          const e = shoot.t, head = smooth(e) * 120, a = Math.sin(Math.PI * clamp(e)) ;
+          const hx = shoot.x + head * .88, hy = shoot.y + head * .48, tx = hx - 46 * .88, ty = hy - 46 * .48;
+          const g = c.createLinearGradient(tx, ty, hx, hy); g.addColorStop(0, 'rgba(207,224,255,0)'); g.addColorStop(1, `rgba(255,255,255,${a})`);
+          c.strokeStyle = g; c.lineWidth = 1.6; c.lineCap = 'round'; c.beginPath(); c.moveTo(tx, ty); c.lineTo(hx, hy); c.stroke();
+          blob(c, hx, hy, 8, 8, '175,195,255', .7 * a);
+        }
+      }
+    };
+  }
+
+  /* ---------------- WATCH SHELL ---------------- */
+  const TITLES = { Listening: 'Listening', Working: 'Working', Question: 'Question', Sent: 'Sent' };
+  function makeWatch(name, theme, states, titleStyle) {
+    const cell = document.createElement('section'); cell.className = 'cell';
+    cell.innerHTML = `<h2>${name}</h2><div class="stage"><div class="watch"><canvas></canvas><div class="t" style="${titleStyle}"></div><div class="d"></div></div></div><div class="ctl"></div>`;
+    document.getElementById('row').appendChild(cell);
+    const cv = cell.querySelector('canvas'); cv.width = W * S; cv.height = H * S;
+    const sc = document.createElement('canvas'); sc.width = W * S; sc.height = H * S;
+    const ctx = cv.getContext('2d'), sctx = sc.getContext('2d');
+    const tEl = cell.querySelector('.t'), dEl = cell.querySelector('.d'), ctl = cell.querySelector('.ctl');
+    const k = { i: .5, clear: 0, q: 0, ok: 0, ring: 0 }, tgt = { i: .5, clear: 0, q: 0, ok: 0, ring: 0 };
+    let state = 'Listening', clock = 0, last = performance.now();
+
+    function setState(s) {
+      state = s; const cfg = states[s];
+      tgt.i = cfg.i; tgt.clear = s === 'Sent' ? 1 : 0; tgt.q = s === 'Question' ? 1 : 0; tgt.ok = s === 'Sent' ? 1 : 0; tgt.ring = s === 'Question' ? 1 : 0;
+      tEl.classList.add('fade'); dEl.classList.add('fade');
+      setTimeout(() => { tEl.textContent = TITLES[s]; dEl.textContent = theme.details[s]; tEl.classList.remove('fade'); dEl.classList.remove('fade'); }, 220);
+      ctl.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === s));
+    }
+    Object.keys(states).forEach(s => {
+      const b = document.createElement('button'); b.textContent = s; b.dataset.s = s; b.onclick = () => setState(s); ctl.appendChild(b);
+    });
+    (theme.extras || []).forEach(x => { const b = document.createElement('button'); b.className = 'strike'; b.textContent = x.label; b.onclick = x.fn; ctl.appendChild(b); });
+    if (theme.action) { const b = document.createElement('button'); b.className = 'strike'; b.textContent = theme.action; b.onclick = () => theme.strikeNow(); ctl.appendChild(b); }
+    tEl.textContent = TITLES.Listening; dEl.textContent = theme.details.Listening; setState('Listening');
+
+    function frame(now) {
+      const dt = Math.min(.05, (now - last) / 1000); last = now; clock += dt;
+      const e = 1 - Math.exp(-dt * 2.4);
+      for (const key in tgt) k[key] += (tgt[key] - k[key]) * e;
+      theme.update(dt, k, state);
+      sctx.setTransform(S, 0, 0, S, 0, 0); sctx.clearRect(0, 0, W, H); theme.scene(sctx, clock, k);
+
+      ctx.setTransform(S, 0, 0, S, 0, 0); ctx.clearRect(0, 0, W, H); ctx.drawImage(sc, 0, 0, W, H);
+      // bezel
+      ctx.save(); ctx.shadowColor = 'rgba(6,3,14,.5)'; ctx.shadowBlur = 16 * S; ctx.shadowOffsetY = 8 * S;
+      rr(ctx, 62, 30, 84, 112, 42); ctx.fillStyle = 'rgba(14,9,30,.30)'; ctx.fill(); ctx.restore();
+      // porthole view
+      ctx.save(); rr(ctx, 70, 38, 68, 96, 34); ctx.clip();
+      ctx.translate(104, 86); ctx.scale(1.05, 1.05); ctx.translate(-104, -86); ctx.drawImage(sc, 0, 0, W, H);
+      ctx.setTransform(S, 0, 0, S, 0, 0);
+      theme.pane(ctx, k);
+      const v = ctx.createRadialGradient(104, 86, 20, 104, 86, 62); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.22)');
+      ctx.fillStyle = v; ctx.fillRect(70, 38, 68, 96);
+      if (k.q > .01) {
+        ctx.globalAlpha = k.q; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = '800 44px -apple-system, system-ui, sans-serif'; ctx.fillStyle = theme.accent; ctx.shadowColor = theme.accent; ctx.shadowBlur = 14 * S;
+        ctx.fillText('?', 104, 88); ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+      }
+      if (k.ok > .01) {
+        const sc2 = .7 + .3 * smooth(k.ok); ctx.save(); ctx.globalAlpha = smooth(k.ok); ctx.translate(104, 86); ctx.scale(sc2, sc2);
+        ctx.fillStyle = theme.accent; ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#1c1430'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(-1.5, 5); ctx.lineTo(6.5, -5); ctx.stroke(); ctx.restore();
+      }
+      ctx.restore();
+      // rim
+      ctx.save(); rr(ctx, 62, 30, 84, 112, 42); ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1.2; ctx.stroke();
+      const r = theme.rim(k);
+      if (r) { ctx.shadowColor = `rgba(${r.color},${r.a})`; ctx.shadowBlur = 22 * S; ctx.strokeStyle = `rgba(${r.color},${clamp(r.a + .3)})`; ctx.lineWidth = 1.6; ctx.stroke(); }
+      if (k.ring > .01) {
+        const pulse = .72 + .28 * Math.sin(clock * 2.6);
+        ctx.shadowColor = theme.accent; ctx.shadowBlur = 22 * S * pulse; ctx.globalAlpha = k.ring * pulse; ctx.strokeStyle = theme.accent; ctx.lineWidth = 2; ctx.stroke();
+      }
+      ctx.restore();
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  const ROUNDED = 'font-family:ui-rounded,"SF Pro Rounded",system-ui,sans-serif';
+  makeWatch('Cloudy', cloudy(), CLOUDY_STATES, ROUNDED + ';font-weight:600');
+  makeWatch('Mid night', night(), NIGHT_STATES, 'font-family:"New York",ui-serif,Georgia,serif;font-weight:600');
+  makeWatch('Thunder', thunder(), THUNDER_STATES, 'font-weight:800');
+  makeWatch('Raining', rain(), RAIN_STATES, ROUNDED);
+})();
+</script>
+</body>
+</html>

@@ -18,13 +18,19 @@ public struct Sky: Sendable, Equatable {
     /// The text on this sky is dark (a pale theme), so glass on it is tinted light.
     public var darkText: Bool
     public var scene: SkyScene
+    /// Animated weather over the sky, and the screen it is for (how busy it gets).
+    public var weather: WatchTheme.Weather?
+    public var state: SkyState
 
-    public init(top: HexColor, mid: HexColor, horizon: HexColor, darkText: Bool = false, scene: SkyScene = .clouds) {
+    public init(top: HexColor, mid: HexColor, horizon: HexColor, darkText: Bool = false, scene: SkyScene = .clouds,
+                weather: WatchTheme.Weather? = nil, state: SkyState = .listening) {
         self.top = top
         self.mid = mid
         self.horizon = horizon
         self.darkText = darkText
         self.scene = scene
+        self.weather = weather
+        self.state = state
     }
 
     /// A choice that couldn't be sent. Red on purpose in every theme: it must read as a failure.
@@ -51,6 +57,7 @@ extension WatchTheme {
             ?? [screen.background.darkened(0.35), screen.background, screen.background.lightened(0.4)]
         return Sky(top: stops[0], mid: stops[1], horizon: stops[2],
                    darkText: screen.foreground.luminance < 0.4,
-                   scene: state == .offline ? .stars : .clouds)
+                   scene: state == .offline ? .stars : .clouds,
+                   weather: state == .offline ? nil : weather, state: state)
     }
 }

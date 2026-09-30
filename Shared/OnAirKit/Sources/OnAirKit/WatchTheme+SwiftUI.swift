@@ -17,12 +17,12 @@ extension WatchTheme.FontStyle {
 
 extension EnvironmentValues {
     /// The theme OnAir's screens draw with.
-    @Entry public var watchTheme: WatchTheme = .classic
+    @Entry public var watchTheme: WatchTheme = .cloudy
 }
 
 extension WatchTheme {
     /// The theme's signature color, shared by the watch, the iPhone and the Mac: its first
-    /// activity color (orange in Classic). Buttons and marks that should stand out use it.
+    /// activity color (pale blue in Cloudy). Buttons and marks that should stand out use it.
     public var accent: Color { accentHex.color }
 
     /// Text and symbols drawn on `accent`: black or white, whichever reads better.

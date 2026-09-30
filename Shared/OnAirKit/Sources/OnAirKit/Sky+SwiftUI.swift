@@ -19,7 +19,7 @@ public struct SkyStyle: Sendable, Equatable {
 }
 
 extension EnvironmentValues {
-    @Entry public var skyStyle = SkyStyle(theme: .classic, state: .listening)
+    @Entry public var skyStyle = SkyStyle(theme: .cloudy, state: .listening)
 }
 
 extension Sky {
@@ -57,15 +57,19 @@ public struct SkyBackdrop: View {
                 sky.gradient
                 RadialGradient(colors: [sky.horizon.color.opacity(0.6), .clear], center: UnitPoint(x: 0.5, y: 1),
                                startRadius: 0, endRadius: proxy.size.height * 0.75)
-                switch sky.scene {
-                case .clouds:
-                    CloudBank(tint: sky.horizon.lightened(sky.darkText ? 0.6 : 0.7).color, size: proxy.size, depth: cloudDepth)
-                case .stars:
-                    StarField()
-                case .storm:
-                    RadialGradient(colors: [Color(red: 1, green: 0.27, blue: 0.23).opacity(0.35), .clear],
-                                   center: UnitPoint(x: 0.5, y: 0.3), startRadius: 0, endRadius: proxy.size.height * 0.55)
-                    CloudBank(tint: Color(red: 0.2, green: 0.2, blue: 0.27), size: proxy.size, depth: cloudDepth)
+                if let weather = sky.weather {
+                    WeatherScene(weather: weather, state: sky.state, windowed: false)
+                } else {
+                    switch sky.scene {
+                    case .clouds:
+                        CloudBank(tint: sky.horizon.lightened(sky.darkText ? 0.6 : 0.7).color, size: proxy.size, depth: cloudDepth)
+                    case .stars:
+                        StarField()
+                    case .storm:
+                        RadialGradient(colors: [Color(red: 1, green: 0.27, blue: 0.23).opacity(0.35), .clear],
+                                       center: UnitPoint(x: 0.5, y: 0.3), startRadius: 0, endRadius: proxy.size.height * 0.55)
+                        CloudBank(tint: Color(red: 0.2, green: 0.2, blue: 0.27), size: proxy.size, depth: cloudDepth)
+                    }
                 }
             }
         }
@@ -158,6 +162,15 @@ public struct Porthole<Content: View>: View {
     /// What's outside the window.
     @ViewBuilder
     private func windowScene(_ sky: Sky) -> some View {
+        if let weather = sky.weather {
+            WeatherScene(weather: weather, state: sky.state, windowed: true)
+        } else {
+            stillScene(sky)
+        }
+    }
+
+    @ViewBuilder
+    private func stillScene(_ sky: Sky) -> some View {
         switch sky.scene {
         case .clouds:
             ZStack {

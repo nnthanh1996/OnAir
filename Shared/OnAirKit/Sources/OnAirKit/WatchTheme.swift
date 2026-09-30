@@ -16,14 +16,35 @@ public struct WatchTheme: Codable, Sendable, Equatable, Identifiable {
     public var colors: Palette
     public var font: FontStyle
     public var icons: IconStyle
+    /// Weather that moves across the sky on every screen but "not connected"; nil is a still sky.
+    public var weather: Weather?
 
-    public init(id: String, name: String, colors: Palette, font: FontStyle = .default, icons: IconStyle = IconStyle()) {
+    public init(id: String, name: String, colors: Palette, font: FontStyle = .default, icons: IconStyle = IconStyle(),
+                weather: Weather? = nil) {
         self.format = Self.formatVersion
         self.id = id
         self.name = name
         self.colors = colors
         self.font = font
         self.icons = icons
+        self.weather = weather
+    }
+
+    /// The weather a theme animates in its sky. The colors still come from the theme's skies.
+    public enum Weather: String, Codable, Sendable, CaseIterable {
+        /// Drifting clouds and a sun that rises and sets from the corners.
+        case cloudy
+        /// Twinkling stars, a moon in the corner, shooting stars.
+        case night
+        /// A storm cloud lit from inside, and lightning.
+        case thunder
+        /// Rain in three depths, ripples, and drops that slide down the window.
+        case rain
+
+        /// Unknown values (from a newer theme format) fall back to clouds.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .cloudy
+        }
     }
 
     /// Colors for one screen: its background, the text and marks on it, and its bottom cap.
@@ -275,100 +296,82 @@ extension WatchTheme {
 // MARK: - Built-in themes
 
 extension WatchTheme {
-    /// Clear day: a blue sky while listening, a golden horizon while working, sunset for a
-    /// question and a soft dawn once sent. The look the app ships with.
-    public static let classic = WatchTheme(
-        id: "onair.classic", name: "Classic",
+    /// Overcast: grey-blue skies with slow clouds, and a sun that rises and sets in the corners.
+    public static let cloudy = WatchTheme(
+        id: "onair.cloudy", name: "Cloudy",
         colors: Palette(
-            listening: .init(background: "#1B4DBF", foreground: "#FFFFFF", cap: "#1B4DBF",
-                             sky: ["#1B4DBF", "#3F86E0", "#A8D2F5"]),
-            working: .init(background: "#2A3FA8", foreground: "#FFFFFF", cap: "#2A3FA8",
-                           sky: ["#2A3FA8", "#7C97E8", "#FFD9A6"]),
-            sent: .init(background: "#F0B4CB", foreground: "#4A2A5A", cap: "#FFE2C2",
-                        sky: ["#6D8DE0", "#F0B4CB", "#FFE2C2"]),
-            notConnected: .init(background: "#121A3C", foreground: "#FFFFFF", cap: "#121A3C",
-                                sky: ["#060A1C", "#121A3C", "#2A3364"]),
-            question: .init(background: "#3B3C8F", foreground: "#FFFFFF", cap: "#3B3C8F",
-                            sky: ["#3B3C8F", "#D9668F", "#FFB067"]),
-            activity: ["#FF8C1A", "#5775D6", "#805CF2"]
-        )
-    )
-
-    /// Night flight: deep navy skies with a violet glow on the horizon, rounded type.
-    public static let midnight = WatchTheme(
-        id: "onair.midnight", name: "Midnight",
-        colors: Palette(
-            listening: .init(background: "#0B0D14", foreground: "#E8ECFF", cap: "#1E2336",
-                             sky: ["#050816", "#0F1633", "#27356B"]),
-            working: .init(background: "#10142A", foreground: "#E8ECFF", cap: "#232A4A",
-                           sky: ["#080B24", "#1A2160", "#6A5BC8"]),
-            sent: .init(background: "#1B1440", foreground: "#F1ECFF", cap: "#2C2360",
-                        sky: ["#0E0B2E", "#2B1F6B", "#9B6BD6"]),
-            notConnected: .init(background: "#0B0D14", foreground: "#9AA3C7", cap: "#1E2336",
-                                sky: ["#04060E", "#0B0D14", "#1E2336"]),
-            question: .init(background: "#151A33", foreground: "#F4F6FF", cap: "#2A3260",
-                            sky: ["#0B1030", "#2A3270", "#7C86E8"]),
-            activity: ["#6C8CFF", "#A26BFF", "#46D3FF"]
+            listening: .init(background: "#5F7189", foreground: "#FFFFFF", cap: "#56687F",
+                             sky: ["#5F7189", "#8FA0B5", "#D5DCE6"]),
+            working: .init(background: "#56687F", foreground: "#FFFFFF", cap: "#4A5B71",
+                           sky: ["#56687F", "#8497AD", "#CDD6E2"]),
+            sent: .init(background: "#B4C3D6", foreground: "#1F2A3A", cap: "#EEF2F7",
+                        sky: ["#7E93AE", "#B4C3D6", "#EEF2F7"]),
+            notConnected: .init(background: "#45505E", foreground: "#FFFFFF", cap: "#45505E",
+                                sky: ["#45505E", "#6A7684", "#9A8C92"]),
+            question: .init(background: "#5F7189", foreground: "#FFFFFF", cap: "#56687F",
+                            sky: ["#5F7189", "#8FA0B5", "#D5DCE6"]),
+            activity: ["#BCD0EA", "#FFFFFF", "#8FA0B5"]
         ),
-        font: .rounded, icons: IconStyle(mac: .display)
+        font: .rounded, icons: IconStyle(mac: .laptop), weather: .cloudy
     )
 
-    /// Tropical dawn: teal and mint skies with dark type.
-    public static let mint = WatchTheme(
-        id: "onair.mint", name: "Mint",
+    /// Deep navy with stars, a moon in the corner and now and then a shooting star, serif type.
+    public static let midNight = WatchTheme(
+        id: "onair.mid-night", name: "Mid night",
         colors: Palette(
-            listening: .init(background: "#63CDB0", foreground: "#0E2A1F", cap: "#D7F7E8",
-                             sky: ["#14806E", "#63CDB0", "#D7F7E8"]),
-            working: .init(background: "#12463A", foreground: "#E6FFF5", cap: "#1D5E4E",
-                           sky: ["#0B3D33", "#14806E", "#F2E6A0"]),
-            sent: .init(background: "#0A7A5E", foreground: "#FFFFFF", cap: "#1C8F70",
-                        sky: ["#0A5E4A", "#2FB58F", "#CFF5E4"]),
-            notConnected: .init(background: "#1F2D29", foreground: "#CFE8DE", cap: "#2F403A",
-                                sky: ["#0F1A17", "#1F2D29", "#34473F"]),
-            question: .init(background: "#63CDB0", foreground: "#0E2A1F", cap: "#D7F7E8",
-                            sky: ["#14806E", "#63CDB0", "#D7F7E8"]),
-            activity: ["#3DDC97", "#F5D547", "#FFFFFF"]
+            listening: .init(background: "#0E1B47", foreground: "#E8ECFF", cap: "#0E1B47",
+                             sky: ["#050A1F", "#0E1B47", "#24397A"]),
+            working: .init(background: "#0C1840", foreground: "#E8ECFF", cap: "#0C1840",
+                           sky: ["#040818", "#0C1840", "#213676"]),
+            sent: .init(background: "#213A80", foreground: "#FFFFFF", cap: "#213A80",
+                        sky: ["#0A1236", "#213A80", "#6C7FB8"]),
+            notConnected: .init(background: "#1A2033", foreground: "#9AA3C7", cap: "#1A2033",
+                                sky: ["#0A0C16", "#1A2033", "#33293A"]),
+            question: .init(background: "#0E1B47", foreground: "#F4F6FF", cap: "#0E1B47",
+                            sky: ["#050A1F", "#0E1B47", "#2A4188"]),
+            activity: ["#AFC3FF", "#6C8CFF", "#FFFFFF"]
         ),
-        font: .rounded, icons: IconStyle(mac: .desktop)
+        font: .serif, icons: IconStyle(mac: .display), weather: .night
     )
 
-    /// Radar green: black skies lit green at the horizon, monospaced, a terminal symbol.
-    public static let terminal = WatchTheme(
-        id: "onair.terminal", name: "Terminal",
+    /// A storm cell over violet skies: it glows from inside, then lightning, yellow accents.
+    public static let thunder = WatchTheme(
+        id: "onair.thunder", name: "Thunder",
         colors: Palette(
-            listening: .init(background: "#000000", foreground: "#33FF66", cap: "#0F2A16",
-                             sky: ["#000000", "#03140A", "#0B4A1F"]),
-            working: .init(background: "#000000", foreground: "#33FF66", cap: "#0F2A16",
-                           sky: ["#000000", "#04200E", "#12692C"]),
-            sent: .init(background: "#062B10", foreground: "#B8FFC9", cap: "#0E4420",
-                        sky: ["#031A0B", "#0A4A1C", "#1FA044"]),
-            notConnected: .init(background: "#000000", foreground: "#1F9E3F", cap: "#0F2A16",
-                                sky: ["#000000", "#050A06", "#0F2A16"]),
-            question: .init(background: "#0A0F0B", foreground: "#33FF66", cap: "#143A1E",
-                            sky: ["#000000", "#062412", "#167A34"]),
-            activity: ["#33FF66", "#1F9E3F"]
+            listening: .init(background: "#33264F", foreground: "#FFFFFF", cap: "#33264F",
+                             sky: ["#1A1230", "#33264F", "#54447A"]),
+            working: .init(background: "#5B4A8C", foreground: "#FFFFFF", cap: "#5B4A8C",
+                           sky: ["#2A1E48", "#5B4A8C", "#9A88CC"]),
+            sent: .init(background: "#4A3A78", foreground: "#FFFFFF", cap: "#4A3A78",
+                        sky: ["#4A3A78", "#8A78B8", "#E4C4C4"]),
+            notConnected: .init(background: "#2A2432", foreground: "#FFFFFF", cap: "#2A2432",
+                                sky: ["#141018", "#2A2432", "#43303A"]),
+            question: .init(background: "#33264F", foreground: "#FFFFFF", cap: "#33264F",
+                            sky: ["#1A1230", "#33264F", "#54447A"]),
+            activity: ["#FFD84A", "#B49BFF", "#FFFFFF"]
         ),
-        font: .monospaced, icons: IconStyle(mac: .terminal, showAppIcons: false)
+        font: .default, icons: IconStyle(mac: .terminal), weather: .thunder
     )
 
-    /// Cloud cover: pale, warm grey skies with black type, serif.
-    public static let paper = WatchTheme(
-        id: "onair.paper", name: "Paper",
+    /// Blue-grey rain with ripples and drops sliding down the window, teal accents.
+    public static let rain = WatchTheme(
+        id: "onair.rain", name: "Raining",
         colors: Palette(
-            listening: .init(background: "#F0EADC", foreground: "#1A1A1A", cap: "#FBF8F1",
-                             sky: ["#D8CDBA", "#F0EADC", "#FBF8F1"]),
-            working: .init(background: "#1A1A1A", foreground: "#F7F4EC", cap: "#3A3A3A",
-                           sky: ["#1A1A1A", "#3A3A3A", "#8A8474"]),
-            sent: .init(background: "#1A1A1A", foreground: "#F7F4EC", cap: "#3A3A3A",
-                        sky: ["#1A1A1A", "#3A3A3A", "#8A8474"]),
-            notConnected: .init(background: "#D9D4C7", foreground: "#1A1A1A", cap: "#EFEBDD",
-                                sky: ["#BDB6A4", "#D9D4C7", "#EFEBDD"]),
-            question: .init(background: "#F0EADC", foreground: "#1A1A1A", cap: "#FBF8F1",
-                            sky: ["#D8CDBA", "#F0EADC", "#FBF8F1"]),
-            activity: ["#1A1A1A", "#8A8474"]
+            listening: .init(background: "#456378", foreground: "#FFFFFF", cap: "#22384A",
+                             sky: ["#22384A", "#456378", "#8FAAB8"]),
+            working: .init(background: "#3A566A", foreground: "#FFFFFF", cap: "#1C2E3E",
+                           sky: ["#1C2E3E", "#3A566A", "#7E9AAA"]),
+            sent: .init(background: "#4A6A80", foreground: "#FFFFFF", cap: "#4A6A80",
+                        sky: ["#4A6A80", "#88AABA", "#E2EEEC"]),
+            notConnected: .init(background: "#2C404E", foreground: "#FFFFFF", cap: "#2C404E",
+                                sky: ["#141F28", "#2C404E", "#4E3F48"]),
+            question: .init(background: "#456378", foreground: "#FFFFFF", cap: "#22384A",
+                            sky: ["#22384A", "#456378", "#8FAAB8"]),
+            activity: ["#4FD1C5", "#FFFFFF", "#88AABA"]
         ),
-        font: .serif, icons: IconStyle(mac: .laptop)
+        font: .rounded, icons: IconStyle(mac: .laptop), weather: .rain
     )
 
-    public static let builtIns: [WatchTheme] = [classic, midnight, mint, terminal, paper]
+    /// The themes OnAir ships with: the four weather themes. Cloudy is the default.
+    public static let builtIns: [WatchTheme] = [cloudy, midNight, thunder, rain]
 }

@@ -26,13 +26,13 @@ final class ThemeLibrary {
     ) {
         self.folder = folder
         self.defaults = defaults
-        selectedID = defaults.string(forKey: "theme.selected") ?? WatchTheme.classic.id
+        selectedID = defaults.string(forKey: "theme.selected") ?? WatchTheme.cloudy.id
         reload()
-        if !all.contains(where: { $0.id == selectedID }) { selectedID = WatchTheme.classic.id }
+        if !all.contains(where: { $0.id == selectedID }) { selectedID = WatchTheme.cloudy.id }
     }
 
     var all: [WatchTheme] { WatchTheme.builtIns + installed }
-    var selected: WatchTheme { all.first { $0.id == selectedID } ?? .classic }
+    var selected: WatchTheme { all.first { $0.id == selectedID } ?? .cloudy }
 
     func isBuiltIn(_ theme: WatchTheme) -> Bool { WatchTheme.builtIns.contains { $0.id == theme.id } }
 
@@ -59,7 +59,7 @@ final class ThemeLibrary {
         guard installed.contains(where: { $0.id == id }) else { return }
         try? FileManager.default.removeItem(at: file(for: id))
         reload()
-        if selectedID == id { select(WatchTheme.classic.id) }
+        if selectedID == id { select(WatchTheme.cloudy.id) }
     }
 
     /// A `<Name>.onairtheme` copy for sharing.

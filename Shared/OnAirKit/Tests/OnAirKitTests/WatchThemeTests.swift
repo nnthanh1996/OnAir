@@ -17,6 +17,18 @@ struct WatchThemeTests {
         #expect(try WatchTheme.load(theme.fileData()) == theme)
     }
 
+    @Test func onlyTheFourWeatherThemesShipAndCloudyLeads() {
+        #expect(WatchTheme.builtIns.map(\.id) == ["onair.cloudy", "onair.mid-night", "onair.thunder", "onair.rain"])
+        #expect(WatchTheme.builtIns.allSatisfy { $0.weather != nil })
+        #expect(WatchTheme.builtIns.first == .cloudy)
+    }
+
+    @Test(arguments: WatchTheme.archived)
+    func archivedThemesStillValidateButAreNotOffered(theme: WatchTheme) throws {
+        #expect(throws: Never.self) { try theme.validate() }
+        #expect(!WatchTheme.builtIns.contains { $0.id == theme.id })
+    }
+
     @Test func builtInIdsAreUnique() {
         #expect(Set(WatchTheme.builtIns.map(\.id)).count == WatchTheme.builtIns.count)
     }
@@ -138,6 +150,29 @@ struct WatchThemeTests {
         object["icons"] = ["mac": "hologram", "showAppIcons": true]
         let theme = try WatchTheme.load(data(object))
         #expect(theme.font == .default && theme.icons.mac == .laptop)
+    }
+
+    @Test func weatherIsOptionalAndUnknownWeatherFallsBackToClouds() throws {
+        // Every theme file made before weather has no "weather" key and stays still.
+        let object = try json(.classic)
+        #expect(object["weather"] == nil)
+        #expect(try WatchTheme.load(data(object)).weather == nil)
+
+        var stormy = try json(.thunder)
+        #expect(stormy["weather"] as? String == "thunder")
+        stormy["weather"] = "hail"
+        #expect(try WatchTheme.load(data(stormy)).weather == .cloudy)
+    }
+
+    @Test func weatherReachesEveryScreenExceptNotConnected() {
+        for theme in WatchTheme.builtIns where theme.weather != nil {
+            for state in SkyState.allCases {
+                let sky = theme.sky(state)
+                #expect(sky.weather == (state == .offline ? nil : theme.weather), "\(theme.name) \(state)")
+                #expect(sky.state == state)
+            }
+        }
+        #expect(Set(WatchTheme.builtIns.compactMap(\.weather)) == Set(WatchTheme.Weather.allCases))
     }
 
     @Test func contrastMatchesWCAG() {

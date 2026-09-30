@@ -6,8 +6,8 @@ import SwiftUI
 /// a glass disc with the watch, who's asking, a warning, a countdown, and the choice.
 /// It knows nothing about pairing itself, so it can be drawn (and previewed) on its own.
 struct PairRequestView: View {
-    /// The window's sky: dusk, "ready for boarding" (the Classic theme's question sky).
-    static let style = SkyStyle(theme: .classic, state: .question)
+    /// The window's sky: the default theme's question sky.
+    static let style = SkyStyle(theme: .cloudy, state: .question)
 
     let deviceName: String
     /// When the request is denied automatically; nil shows no countdown.
