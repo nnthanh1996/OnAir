@@ -42,6 +42,9 @@ struct NotificationReaderTests {
         #expect(b.events.count == 2)
         #expect(b.events.first { $0.grouped == 2 } != nil)
         #expect(!b.events.contains { $0.bundleID == "com.alannguyen.onair" })
+        #expect(b.lastRecId == 4)
+        let g = b.events.first { $0.grouped == 2 }
+        #expect(g?.body == "2" && g?.id == "rec:2")
     }
 
     @Test func clockSkewedDatesAreClamped() throws {
@@ -51,7 +54,7 @@ struct NotificationReaderTests {
         #expect(b.events.allSatisfy { $0.date <= now && $0.date >= Date(timeIntervalSinceReferenceDate: 0) })
     }
 
-    @Test func duplicateRecIdsNeverProduceTwoEvents() throws {
+    @Test func resumingFromLastRecIdYieldsNothing() throws {
         let d = try NotificationDB.make(in: dir(), rows: [("a", "one", "", now.timeIntervalSinceReferenceDate, nil)])
         let r = reader(d)
         _ = try r.read(after: 0, now: now)
@@ -62,7 +65,7 @@ struct NotificationReaderTests {
         let big = String(repeating: "👩‍👩‍👧‍👦a", count: 20_000)
         let d = try NotificationDB.make(in: dir(), rows: [("a", "t", big, now.timeIntervalSinceReferenceDate, nil)])
         let e = try reader(d).read(after: 0, now: now).events[0]
-        #expect(e.body.count <= 4_000)
+        #expect(e.body.count == 4_000 && big.hasPrefix(e.body))
     }
 
     @Test func missingDirectoryIsNoAccessAndWrongSchemaIsReported() throws {
@@ -71,5 +74,75 @@ struct NotificationReaderTests {
         var h: OpaquePointer?; sqlite3_open(d.appending(path: "db").path, &h)
         sqlite3_exec(h, "CREATE TABLE other (x INTEGER)", nil, nil, nil); sqlite3_close(h)
         #expect(throws: NotificationReader.Failure.schemaChanged) { try reader(d).read(after: 0, now: now) }
+    }
+
+    @Test func allSkippedOrExcludedBatchStillAdvances() throws {
+        let t = now.timeIntervalSinceReferenceDate
+        let d = try NotificationDB.make(in: dir(), rows: [
+            ("a", nil, nil, t, Data([1, 2])), ("com.alannguyen.onair", "Me", "x", t, nil)])
+        let b = try reader(d).read(after: 0, now: now)
+        #expect(b.events.isEmpty && b.lastRecId == 2)
+    }
+
+    @Test func tempFolderIsRemovedOnSuccessAndOnFailure() throws {
+        let ok = try NotificationDB.make(in: dir(), rows: [("a", "t", "b", now.timeIntervalSinceReferenceDate, nil)])
+        let root = dir()
+        _ = try NotificationReader(directory: ok, tempRoot: root).read(after: 0, now: now)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+
+        let bad = dir(); try FileManager.default.createDirectory(at: bad, withIntermediateDirectories: true)
+        var h: OpaquePointer?; sqlite3_open(bad.appending(path: "db").path, &h)
+        sqlite3_exec(h, "CREATE TABLE other (x INTEGER)", nil, nil, nil); sqlite3_close(h)
+        let root2 = dir()
+        #expect(throws: NotificationReader.Failure.schemaChanged) {
+            try NotificationReader(directory: bad, tempRoot: root2).read(after: 0, now: now)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root2.path).isEmpty)
+    }
+
+    @Test func originalDatabaseIsNotModified() throws {
+        let d = try NotificationDB.make(in: dir(), rows: [("a", "t", "b", now.timeIntervalSinceReferenceDate, nil)])
+        let url = d.appending(path: "db")
+        let before = try Data(contentsOf: url)
+        let mtime = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        _ = try reader(d).read(after: 0, now: now)
+        #expect(try Data(contentsOf: url) == before)
+        #expect(try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate == mtime)
+    }
+
+    @Test func uncheckpointedWalRowsAreRead() throws {
+        let d = dir(); try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var h: OpaquePointer?; sqlite3_open(d.appending(path: "db").path, &h)
+        defer { sqlite3_close(h) }
+        sqlite3_exec(h, """
+        PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        CREATE TABLE app (app_id INTEGER PRIMARY KEY, identifier TEXT);
+        CREATE TABLE record (rec_id INTEGER PRIMARY KEY AUTOINCREMENT, app_id INTEGER, uuid BLOB, data BLOB, delivered_date REAL);
+        INSERT INTO app VALUES (1, 'a');
+        """, nil, nil, nil)
+        let blob = NotificationDB.plist(title: "walrow", body: "b", date: now.timeIntervalSinceReferenceDate)
+        var stmt: OpaquePointer?
+        sqlite3_prepare_v2(h, "INSERT INTO record (app_id, data, delivered_date) VALUES (1, ?, ?)", -1, &stmt, nil)
+        blob.withUnsafeBytes { _ = sqlite3_bind_blob(stmt, 1, $0.baseAddress, Int32(blob.count), nil) }
+        sqlite3_bind_double(stmt, 2, now.timeIntervalSinceReferenceDate)
+        sqlite3_step(stmt); sqlite3_finalize(stmt)
+        #expect(FileManager.default.fileExists(atPath: d.appending(path: "db-wal").path))
+        #expect(try reader(d).read(after: 0, now: now).events.map(\.title) == ["walrow"])
+    }
+
+    @Test func changeStampTracksTheDatabaseFiles() throws {
+        #expect(reader(dir()).changeStamp() == nil)
+        let d = try NotificationDB.make(in: dir(), rows: [])
+        let mtime = try d.appending(path: "db").resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate!
+        let stamp = try #require(reader(d).changeStamp())
+        #expect(stamp >= mtime)
+    }
+
+    @Test func unreadableDatabaseFileIsNoAccess() throws {
+        let d = try NotificationDB.make(in: dir(), rows: [])
+        let url = d.appending(path: "db")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
+        #expect(throws: NotificationReader.Failure.noAccess) { try reader(d).read(after: 0, now: now) }
     }
 }

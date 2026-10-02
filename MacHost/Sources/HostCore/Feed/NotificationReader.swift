@@ -67,7 +67,8 @@ public struct NotificationReader: Sendable {
         let work = tempRoot.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: work) }
         do {
-            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
             for name in ["db", "db-wal", "db-shm"] {
                 let from = directory.appending(path: name)
                 if FileManager.default.fileExists(atPath: from.path) {
