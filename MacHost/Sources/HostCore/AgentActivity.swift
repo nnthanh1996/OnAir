@@ -1,8 +1,8 @@
 import Foundation
 import Observation
-import WatchClawKit
+import OnAirKit
 
-/// Whether any agent on this Mac is busy, as reported by `watchclaw activity working|idle`
+/// Whether any agent on this Mac is busy, as reported by `onair activity working|idle`
 /// (typically from agent hooks: prompt submitted → working, turn finished → idle).
 ///
 /// Each reporter id (e.g. an agent session id) counts separately; the Mac is working while any

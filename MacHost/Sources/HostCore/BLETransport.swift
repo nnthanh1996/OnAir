@@ -1,7 +1,7 @@
 import CoreBluetooth
 import Foundation
 import Observation
-import WatchClawKit
+import OnAirKit
 
 /// Mac side of the Bluetooth LE link (GATT peripheral). Session logic lives in `SessionRouter`;
 /// this adapter reassembles written chunks into Frames and notifies Frames back in chunks.

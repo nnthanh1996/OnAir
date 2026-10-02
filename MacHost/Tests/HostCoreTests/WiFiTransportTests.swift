@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 /// Plays the watch: its own signing key, the real pinned `WiFiLink`, and verification of the Mac's frames.
@@ -31,7 +31,7 @@ final class TestDevice: Sendable {
 
     func register(token: String) async throws {
         try await send(.register(publicKey: key.publicKey.x963Representation, deviceName: "Test Watch",
-                                 pairingToken: token, apnsToken: nil))
+                                 pairingToken: token, apnsToken: nil, role: nil))
     }
 }
 
@@ -72,6 +72,22 @@ final class WiFiTransportTests {
         pairing.decide(true)
         #expect(try await device.next() == .registered)
         return device
+    }
+
+    /// Another app holding the port (e.g. Brilliant on 47823) mustn't stop OnAir listening.
+    @Test func fallsBackWhenPortIsTaken() async throws {
+        let second = WiFiTransport(router: router, identity: identity, port: port, fallbacks: [0])
+        let bound = try await second.start()
+        defer { second.stop() }
+        #expect(bound != port && bound != 0)
+        #expect(second.port == bound)
+        let device = TestDevice(pinning: identity.publicKey)
+        try await device.link.connect(host: "127.0.0.1", port: bound)
+    }
+
+    @Test func throwsWhenEveryPortIsTaken() async throws {
+        let second = WiFiTransport(router: router, identity: identity, port: port)
+        await #expect(throws: (any Error).self) { try await second.start() }
     }
 
     @Test func pairingThenPushedPromptThenChoose() async throws {
@@ -145,6 +161,13 @@ final class WiFiTransportTests {
         #expect(try await device.next() == .error(code: "unknownPrompt", message: "Answer not accepted"))
         try await device.link.send(frame)
         #expect(try await device.next() == .error(code: "replay", message: "Stale or repeated frame"))
+    }
+
+    @Test func unpairingRemovesTheDeviceAndEndsItsSession() async throws {
+        let device = try await pairedDevice()
+        try await device.send(.unpair)
+        #expect(await eventually { self.registry.devices.isEmpty })
+        await #expect(throws: (any Error).self) { _ = try await device.next() }
     }
 
     @Test func revokedDeviceIsDisconnected() async throws {

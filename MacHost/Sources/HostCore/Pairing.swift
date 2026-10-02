@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Observation
 import SystemConfiguration
-import WatchClawKit
+import OnAirKit
 
 /// Pairing has two gates: the device must present the single-use token from the QR code
 /// on the Mac's screen, and then the user must approve the named device on the Mac.
@@ -12,13 +12,16 @@ public final class Pairing {
     public private(set) var offer: PairingInfo?
     /// Name of the device waiting for the user's approval, if any.
     public private(set) var awaitingApproval: String?
+    /// What that device says it is (an iPhone or an Apple Watch), so the prompt can name it.
+    public private(set) var awaitingRole: DeviceRole?
     /// When that request is auto-denied.
     public private(set) var approvalExpiresAt: Date?
 
     @ObservationIgnored private var approval: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var approvalRequest: UUID?
     @ObservationIgnored private let identity: Identity
-    @ObservationIgnored private let port: UInt16
+    /// The Wi‑Fi port offered in pairing codes; set to the one the listener actually bound.
+    @ObservationIgnored public var port: UInt16
 
     public init(identity: Identity, port: UInt16) {
         self.identity = identity
@@ -50,13 +53,14 @@ public final class Pairing {
     }
 
     /// Suspends until the user approves or denies on the Mac (auto-deny after `timeout`).
-    func requestApproval(deviceName: String, timeout: Duration = .seconds(60)) async -> Bool {
+    func requestApproval(deviceName: String, role: DeviceRole = .watch, timeout: Duration = .seconds(60)) async -> Bool {
         guard approval == nil else { return false }
         let request = UUID()
         return await withCheckedContinuation { continuation in
             approval = continuation
             approvalRequest = request
             awaitingApproval = deviceName
+            awaitingRole = role
             approvalExpiresAt = .now + Double(timeout.components.seconds)
             Task { [weak self] in
                 try? await Task.sleep(for: timeout)
@@ -71,6 +75,7 @@ public final class Pairing {
         self.approval = nil
         approvalRequest = nil
         awaitingApproval = nil
+        awaitingRole = nil
         approvalExpiresAt = nil
         approval.resume(returning: approved)
     }

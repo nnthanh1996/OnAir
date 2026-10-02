@@ -1,130 +1,224 @@
 import SwiftUI
-import WatchClawKit
+import OnAirKit
 
-/// The Watch tab: the pairing screen while the watch has no Mac, otherwise the watch's status.
+/// The Watch tab: the pairing screen while the watch has no Mac (or pairing was asked for),
+/// otherwise the watch's status.
 struct PairTab: View {
     let bridge: WatchBridge
-    @State private var pairingAnotherMac = false
+    let model: PhoneModel
+    /// Pairing asked for while the watch already has a Mac (another Mac, or this iPhone).
+    @Binding var pairingAnotherMac: Bool
+    /// The theme both devices use, for the live watch picture and the glow.
+    @Environment(\.watchTheme) private var theme
 
     var body: some View {
-        if let snapshot = bridge.watch, snapshot.mac != nil, !pairingAnotherMac {
-            WatchStatusView(snapshot: snapshot, live: bridge.watchAppOpen) { pairingAnotherMac = true }
+        if let snapshot = bridge.pairedWatch, !pairingAnotherMac {
+            WatchStatusView(snapshot: snapshot, live: bridge.watchAppOpen, theme: theme,
+                            reconnectState: bridge.reconnectState, reconnect: bridge.reconnect,
+                            pairAnother: { pairingAnotherMac = true }, unpair: bridge.unpair)
         } else {
-            PairingView(bridge: bridge)
+            PairingView(bridge: bridge, model: model)
                 .overlay(alignment: .topLeading) {
-                    if pairingAnotherMac {
+                    if pairingAnotherMac && bridge.pairedWatch != nil {
                         Button("Cancel") { pairingAnotherMac = false }.padding()
                     }
                 }
                 // Once the watch reports a (new) Mac, show its status again.
                 .onChange(of: bridge.watch?.mac) { _, mac in if mac != nil { pairingAnotherMac = false } }
+                // This iPhone just paired and the watch already has a Mac: back to its status.
+                .onChange(of: model.isPaired) { _, paired in
+                    if paired, bridge.pairedWatch != nil { pairingAnotherMac = false }
+                }
         }
     }
 }
 
-/// Which Mac the watch is paired with, how it's connected, and the questions waiting on it.
+/// Which Mac the watch is paired with, how it's connected, and the questions waiting on it,
+/// all centered on the sky: the live sign and the airplane window at the top, then the Mac and
+/// the waiting questions as panes of cabin glass. Swipe the Mac's pane to reconnect or unpair.
 struct WatchStatusView: View {
     let snapshot: WatchSnapshot
     /// The watch app is running, so this is current rather than last known.
     let live: Bool
+    let theme: WatchTheme
+    /// A reconnect asked for from here, shown instead of the watch's status while it runs.
+    let reconnectState: WatchBridge.Reconnect
+    /// Asks the watch to reconnect to its Mac now.
+    let reconnect: () -> Void
     let pairAnother: () -> Void
+    /// Unpairs the watch from its Mac, after the user confirms.
+    let unpair: () -> Void
+    @State private var confirmingUnpair = false
+
+    private var connected: Bool {
+        if case .connected = snapshot.connection { true } else { false }
+    }
 
     var body: some View {
-        NavigationStack {
+        SkyScreen(theme: theme, state: connected ? .listening : .offline) {
             // Refresh countdowns and drop expired questions without waiting for the watch.
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let waiting = snapshot.pending.filter { $0.expiresAt > context.date }
+                // A list, for the swipe action; rows are transparent so the sky shows.
                 List {
+                    row { hero(waiting: waiting.count) }
                     if let mac = snapshot.mac {
-                        Section("Paired Mac") {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(mac.name).font(.headline)
-                                    Text("Key \(mac.fingerprint)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                        row { macCard(mac) }
+                            // A full swipe reconnects; Unpair stays a deliberate second button.
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(action: reconnect) {
+                                    Label("Reconnect", systemImage: "arrow.clockwise")
                                 }
-                            } icon: {
-                                Image(systemName: "laptopcomputer").foregroundStyle(.orange)
+                                .tint(.blue)
+                                .disabled(reconnectState == .reconnecting)
+                                Button { confirmingUnpair = true } label: {
+                                    Label("Unpair", systemImage: "applewatch.slash")
+                                }
+                                .tint(.red)
                             }
+                    }
+                    if !live {
+                        row {
+                            Text("As of \(snapshot.updatedAt, style: .relative) ago. Open OnAir on your watch for live status.")
+                                .font(.footnote).opacity(0.8)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
                         }
                     }
-
-                    Section {
-                        ConnectionRow(connection: snapshot.connection)
-                    } header: {
-                        Text("Connection")
-                    } footer: {
-                        if !live {
-                            Text("As of \(snapshot.updatedAt, style: .relative) ago. Open watchClaw on your watch for live status.")
-                        }
+                    row {
+                        Text(waiting.isEmpty ? "WAITING FOR YOUR ANSWER" : "WAITING FOR YOUR ANSWER · \(waiting.count)")
+                            .font(.footnote.weight(.semibold)).opacity(0.8)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 8)
                     }
-
-                    Section {
-                        if waiting.isEmpty {
-                            Text("Nothing waiting").foregroundStyle(.secondary)
+                    row { queue(waiting) }
+                    if !waiting.isEmpty {
+                        row {
+                            Text("Answer them on your watch.").font(.footnote).opacity(0.8)
+                                .frame(maxWidth: .infinity)
                         }
-                        ForEach(waiting) { QuestionRow(question: $0) }
-                    } header: {
-                        Text(waiting.isEmpty ? "Waiting for your answer" : "Waiting for your answer (\(waiting.count))")
-                    } footer: {
-                        if !waiting.isEmpty { Text("Answer them on your watch.") }
-                    }
-
-                    Section {
-                        Button("Pair with a different Mac", systemImage: "arrow.triangle.2.circlepath", action: pairAnother)
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .listRowSpacing(0)
             }
-            .navigationTitle("Your Watch")
+        }
+        .safeAreaInset(edge: .bottom) {
+            Button(action: pairAnother) {
+                Label("Pair with a different Mac", systemImage: "arrow.triangle.2.circlepath")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+        }
+        .alert("Unpair your watch?", isPresented: $confirmingUnpair) {
+            Button("Unpair", role: .destructive, action: unpair)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your watch will forget \(snapshot.mac?.name ?? "this Mac") and stop receiving its questions. You can pair again any time.")
         }
     }
-}
 
-private struct ConnectionRow: View {
-    let connection: WatchSnapshot.Connection
+    /// A transparent list row with the screen's side margins.
+    private func row<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+    }
 
-    var body: some View {
-        let (color, title, detail) = describe
-        HStack(spacing: 10) {
-            Circle().fill(color).frame(width: 10, height: 10)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+    /// The live sign, the window, and what the watch is doing.
+    private func hero(waiting: Int) -> some View {
+        let (title, detail) = describe(waiting: waiting)
+        return VStack(spacing: 16) {
+            OnAirChip(live: connected)
+            Porthole(width: 132) {}
+            VStack(spacing: 4) {
+                Text(title).font(.title.weight(.semibold))
+                if let detail { Text(detail).font(.subheadline).opacity(0.85) }
             }
+            .multilineTextAlignment(.center)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
         .accessibilityElement(children: .combine)
     }
 
-    private var describe: (Color, String, String?) {
-        switch connection {
-        case .connected(let kind): (.green, "Connected", "over \(kind.rawValue)")
-        case .connecting: (.yellow, "Connecting…", nil)
-        case .pairing: (.orange, "Pairing…", "Approve this watch on your Mac")
-        case .offline(let reason): (.red, "Not connected", reason)
-        case .unpaired: (.gray, "Not paired", nil)
+    private func describe(waiting: Int) -> (String, String?) {
+        switch reconnectState {
+        case .reconnecting: return ("Reconnecting…", "Reaching \(snapshot.mac?.name ?? "your Mac")")
+        case .failed(let reason): return ("Couldn’t reconnect", reason)
+        case .idle: break
+        }
+        return switch snapshot.connection {
+        case .connected(let kind): (waiting > 0 ? "\(waiting) waiting" : "Listening", "Connected · \(kind.rawValue)")
+        case .connecting: ("Connecting…", nil)
+        case .pairing: ("Pairing…", "Approve on your Mac")
+        case .offline(let reason): ("Not connected", reason)
+        case .unpaired: ("Not paired", nil)
+        }
+    }
+
+    private func macCard(_ mac: WatchSnapshot.PairedMac) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: theme.icons.mac.systemName).font(.title2)
+            Text(mac.name).font(.headline).lineLimit(1)
+            Text("Key \(mac.fingerprint)").font(.caption.monospaced()).opacity(0.75)
+        }
+        .glassCard()
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
+    }
+
+    /// The waiting questions, or a clear sky.
+    @ViewBuilder
+    private func queue(_ waiting: [WatchSnapshot.PendingQuestion]) -> some View {
+        if waiting.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: "cloud.sun").font(.title2)
+                Text("Nothing waiting").font(.headline)
+                Text("Clear skies ahead").font(.footnote).opacity(0.8)
+            }
+            .glassCard()
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(waiting.enumerated()), id: \.element.id) { index, question in
+                    if index > 0 { Divider().overlay(.white.opacity(0.2)).padding(.horizontal, 16) }
+                    QuestionRow(question: question)
+                }
+            }
+            .padding(.vertical, 4)
+            .cabinGlass(in: .rect(cornerRadius: 28))
         }
     }
 }
 
+/// One waiting question: what it asks, who asked, its risk and the time left, centered.
 private struct QuestionRow: View {
     let question: WatchSnapshot.PendingQuestion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(question.title).font(.body.weight(.semibold)).lineLimit(2)
+        VStack(spacing: 5) {
+            Text(question.title).font(.headline).lineLimit(2)
             HStack(spacing: 6) {
-                Text(question.from)
+                Text(question.from).font(.caption).opacity(0.8)
                 if question.risk != .low {
                     Text(question.risk == .high ? "HIGH RISK" : "MEDIUM RISK")
                         .font(.caption2.weight(.heavy))
+                        .foregroundStyle(question.risk == .high ? Color.red : .orange)
                         .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Capsule().fill(question.risk == .high ? Color.red.opacity(0.2) : Color.orange.opacity(0.2)))
+                        .background(Capsule().fill((question.risk == .high ? Color.red : .orange).opacity(0.22)))
                 }
-                Spacer()
-                Text(question.expiresAt, style: .timer).monospacedDigit()
+                Text(question.expiresAt, style: .timer)
+                    .font(.caption.monospacedDigit()).opacity(0.8)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 2)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
     }
 }

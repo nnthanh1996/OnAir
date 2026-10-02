@@ -1,68 +1,104 @@
 import SwiftUI
 import UniformTypeIdentifiers
-import WatchClawKit
+import OnAirKit
 
-/// Choose, share, import and remove watchClaw themes. The chosen one syncs to the watch.
+/// Choose, share, import and remove OnAir themes. Each theme is a little airplane window on its
+/// own sky (its time of day). The chosen one syncs to the watch. Long-press a card to share it
+/// (or remove an installed one).
 struct ThemesView: View {
     let library: ThemeLibrary
     @State private var importing = false
     @State private var problem: String?
 
+    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Built in") {
-                    ForEach(WatchTheme.builtIns) { row($0) }
+        SkyScreen(theme: library.selected, state: .listening) {
+            ScrollView {
+                VStack(spacing: 22) {
+                    VStack(spacing: 6) {
+                        Text("Themes").font(.largeTitle.bold())
+                        Text("Pick the sky your watch flies through.").opacity(0.85)
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 28)
+
+                    LazyVGrid(columns: columns, spacing: 14) {
+                        ForEach(library.all) { card($0) }
+                        addCard
+                    }
                 }
-                Section {
-                    ForEach(library.installed) { row($0) }
-                        .onDelete { offsets in
-                            offsets.map { library.installed[$0].id }.forEach(library.delete)
-                        }
-                } header: {
-                    Text("Installed")
-                } footer: {
-                    Text("Open a .watchclawtheme file from Files, AirDrop or Messages to install it. Share any theme with the share button.")
-                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
             }
-            .navigationTitle("Themes")
-            .toolbar {
-                Button("Import", systemImage: "square.and.arrow.down") { importing = true }
-            }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.watchClawTheme, .json]) { result in
-                guard case .success(let url) = result else { return }
-                install(from: url)
-            }
-            .alert("Couldn't install theme", isPresented: .constant(problem != nil)) {
-                Button("OK") { problem = nil }
-            } message: {
-                Text(problem ?? "")
-            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.onAirTheme, .json]) { result in
+            guard case .success(let url) = result else { return }
+            install(from: url)
+        }
+        .alert("Couldn't install theme", isPresented: .constant(problem != nil)) {
+            Button("OK") { problem = nil }
+        } message: {
+            Text(problem ?? "")
         }
     }
 
-    private func row(_ theme: WatchTheme) -> some View {
-        HStack(spacing: 14) {
-            ThemePreview(theme: theme)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(theme.name).font(.headline)
-                Text("\(theme.font.rawValue.capitalized) type · \(theme.icons.mac.rawValue) icon")
-                    .font(.caption).foregroundStyle(.secondary)
+    private func card(_ theme: WatchTheme) -> some View {
+        let selected = theme.id == library.selectedID
+        let preview = SkyStyle(theme: theme, state: .listening)
+        return Button { library.select(theme.id) } label: {
+            VStack(spacing: 12) {
+                Porthole(width: 60) {
+                    Image(systemName: theme.icons.mac.systemName)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(preview.ink)
+                }
+                .environment(\.skyStyle, preview) // the window shows the theme's own sky
+                VStack(spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(theme.name).font(.headline).lineLimit(1)
+                        if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent) }
+                    }
+                    Text("\(theme.font.rawValue.capitalized) · \(theme.icons.mac.rawValue.capitalized)")
+                        .font(.caption).opacity(0.8).lineLimit(1)
+                }
             }
-            Spacer()
-            if theme.id == library.selectedID {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.orange).font(.title3)
-                    .accessibilityLabel("In use")
-            }
-            if let file = try? library.exportFile(theme) {
-                ShareLink(item: file) { Image(systemName: "square.and.arrow.up") }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Share \(theme.name)")
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 18)
+            .padding(.horizontal, 10)
+            .cabinGlass(in: .rect(cornerRadius: 28))
+            .overlay {
+                if selected { RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.95), lineWidth: 2) }
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { library.select(theme.id) }
-        .accessibilityAddTraits(theme.id == library.selectedID ? [.isButton, .isSelected] : .isButton)
+        .buttonStyle(.plain)
+        .contextMenu {
+            if let file = try? library.exportFile(theme) {
+                ShareLink(item: file) { Label("Share", systemImage: "square.and.arrow.up") }
+            }
+            if !library.isBuiltIn(theme) {
+                Button("Remove", systemImage: "trash", role: .destructive) { library.delete(theme.id) }
+            }
+        }
+        .accessibilityLabel(theme.name)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    /// Imports a theme file; themes also install by opening a .onairtheme from Files, AirDrop or Messages.
+    private var addCard: some View {
+        Button { importing = true } label: {
+            VStack(spacing: 8) {
+                Image(systemName: "plus.circle").font(.title)
+                Text("Add a theme").font(.headline)
+                Text("Open an .onairtheme file").font(.caption).opacity(0.8)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, minHeight: 168)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(.white.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
+        }
+        .buttonStyle(.plain)
     }
 
     private func install(from url: URL) {
@@ -74,40 +110,5 @@ struct ThemesView: View {
         } catch {
             problem = error.localizedDescription
         }
-    }
-}
-
-/// A small picture of the watch's Listening screen in `theme`.
-struct ThemePreview: View {
-    let theme: WatchTheme
-
-    var body: some View {
-        let screen = theme.colors.listening
-        RoundedRectangle(cornerRadius: 14)
-            .fill(screen.background.color)
-            .overlay {
-                VStack(spacing: 3) {
-                    Image(systemName: theme.icons.mac.systemName)
-                        .font(.system(size: 16, weight: .bold))
-                    Text("Listening")
-                        .font(.system(size: 9, weight: .bold, design: theme.font.design))
-                }
-                .foregroundStyle(screen.foreground.color)
-                .offset(y: -5)
-            }
-            .overlay(alignment: .bottom) {
-                Ellipse().fill(screen.cap.color).frame(width: 80, height: 22).offset(y: 11)
-            }
-            .overlay(alignment: .topTrailing) {
-                HStack(spacing: 2) {
-                    ForEach(Array(theme.colors.activity.enumerated()), id: \.offset) { _, color in
-                        Circle().fill(color.color).frame(width: 5, height: 5)
-                    }
-                }
-                .padding(5)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .frame(width: 54, height: 64)
-            .accessibilityHidden(true)
     }
 }

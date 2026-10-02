@@ -1,6 +1,6 @@
 import Observation
 import SwiftUI
-import WatchClawKit
+import OnAirKit
 
 /// What the screen expresses. See `WatchModel.mood` for when each applies.
 enum Mood: Hashable {
@@ -14,31 +14,43 @@ enum Mood: Hashable {
     case chosen
 }
 
-extension WatchTheme {
-    /// The colors for the screen showing `mood`.
-    func screen(_ mood: Mood) -> ScreenColors {
-        switch mood {
-        case .dormant: colors.notConnected
-        case .idle: colors.listening
-        case .working: colors.working
-        case .chosen: colors.sent
+extension Mood {
+    /// Which of the theme's skies this mood flies in.
+    var skyState: SkyState {
+        switch self {
+        case .dormant: .offline
+        case .idle: .listening
+        case .working: .working
+        case .chosen: .sent
         }
     }
 }
 
-/// The theme this watch uses, chosen in the iPhone app and kept here so the watch keeps its
-/// look without the phone. Only validated themes are stored.
+/// The theme this watch uses, and the themes it can switch to. The iPhone app sends its choice
+/// and its installed themes; choosing here tells the phone, so both devices use one theme.
+/// Only validated themes are stored, so the watch keeps its look without the phone.
 @MainActor @Observable
 final class ThemeStore {
     private(set) var theme: WatchTheme
+    /// Themes installed on the iPhone, offered next to the built-in ones.
+    private(set) var installed: [WatchTheme]
+    /// Called with the theme id the user picked on the watch, to tell the phone.
+    @ObservationIgnored var onChoose: ((String) -> Void)?
 
     private static let key = "theme"
+    private static let installedKey = "themes.installed"
+
+    var available: [WatchTheme] { WatchTheme.builtIns + installed }
 
     init() {
-        theme = UserDefaults.standard.data(forKey: Self.key).flatMap { try? WatchTheme.load($0) } ?? .classic
+        // A theme that has since been archived (chosen before the weather themes) gives way to the default.
+        theme = UserDefaults.standard.data(forKey: Self.key).flatMap { try? WatchTheme.load($0) }
+            .flatMap { stored in WatchTheme.archived.contains { $0.id == stored.id } ? nil : stored } ?? .cloudy
+        installed = (UserDefaults.standard.array(forKey: Self.installedKey) as? [Data] ?? [])
+            .compactMap { try? WatchTheme.load($0) }
         #if DEBUG
         // Preview a built-in theme without the phone:
-        //   xcrun simctl launch <watch> com.alannguyen.watchclaw.watch -themePreview watchclaw.midnight
+        //   xcrun simctl launch <watch> com.alannguyen.onair.watch -themePreview onair.thunder
         if let id = UserDefaults.standard.string(forKey: "themePreview"),
            let preview = WatchTheme.builtIns.first(where: { $0.id == id }) {
             theme = preview
@@ -52,45 +64,18 @@ final class ThemeStore {
         self.theme = theme
         UserDefaults.standard.set(data, forKey: Self.key)
     }
-}
 
-/// The curved button that closes the bottom of the screen, as in the reference's "확인" cap.
-struct CapButton: View {
-    let title: String
-    var systemImage: String?
-    let fill: Color
-    let foreground: Color
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label {
-                Text(title)
-            } icon: {
-                if let systemImage { Image(systemName: systemImage) }
-            }
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(foreground)
-                .frame(maxWidth: .infinity)
-                .capBackground(fill)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    /// Stores the phone's installed themes (file data each); invalid ones are skipped.
+    func setInstalled(_ files: [Data]) {
+        let valid = files.filter { (try? WatchTheme.load($0)) != nil }
+        installed = valid.compactMap { try? WatchTheme.load($0) }
+        UserDefaults.standard.set(valid, forKey: Self.installedKey)
     }
-}
 
-extension View {
-    /// Pads the view into a bottom cap: a wide ellipse whose top arc follows the screen's curve.
-    func capBackground(_ fill: Color) -> some View {
-        padding(.top, 6)
-            .padding(.bottom, 8)
-            .background {
-                GeometryReader { proxy in
-                    Ellipse()
-                        .fill(fill)
-                        .frame(width: proxy.size.width * 1.6, height: proxy.size.height * 2.6)
-                        .position(x: proxy.size.width / 2, y: proxy.size.height * 1.3)
-                }
-            }
+    /// The user picked a theme on the watch: use it here and tell the phone.
+    func choose(_ theme: WatchTheme) {
+        guard theme.id != self.theme.id, let data = try? theme.fileData() else { return }
+        apply(data)
+        onChoose?(theme.id)
     }
 }

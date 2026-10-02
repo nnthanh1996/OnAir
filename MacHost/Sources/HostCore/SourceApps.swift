@@ -1,9 +1,9 @@
 import AppKit
-import WatchClawKit
+import OnAirKit
 
 /// Turns the app a local request came from into the name and small icon the watch shows.
 @MainActor
-enum SourceApps {
+public enum SourceApps {
     /// Icon size in pixels: the watch shows it at up to 72 pt on a 2× Retina screen, so 144 px
     /// stays sharp. Still small enough (a few KB of PNG) to ride along with each question.
     static let iconSide = 144
@@ -12,7 +12,7 @@ enum SourceApps {
 
     /// `bundleID` names the requester's app (the CLI sends `__CFBundleIdentifier` or `--app`).
     /// Returns nil when it's missing or no such app is installed.
-    static func resolve(bundleID: String?) -> SourceApp? {
+    public static func resolve(bundleID: String?) -> SourceApp? {
         guard let bundleID, (1...255).contains(bundleID.count) else { return nil }
         if let cached = cache[bundleID] { return cached }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }

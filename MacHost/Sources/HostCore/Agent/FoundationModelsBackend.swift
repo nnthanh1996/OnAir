@@ -1,6 +1,6 @@
 import Foundation
 import FoundationModels
-import WatchClawKit
+import OnAirKit
 
 /// Turns a spoken request into a validated `Plan` with Apple's on-device model.
 ///

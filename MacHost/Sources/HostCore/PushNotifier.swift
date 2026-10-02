@@ -2,66 +2,59 @@ import CryptoKit
 import Foundation
 import Observation
 import Security
-import WatchClawKit
+import OnAirKit
 
 /// APNs configuration entered in the menu bar. IDs live in UserDefaults; the `.p8` private
-/// key lives in the Keychain and never leaves this Mac.
+/// key lives in the Keychain (`SecretStore`) and never leaves this Mac.
 @MainActor @Observable
 public final class PushSettings {
     /// The watch app's bundle identifier, which APNs calls the topic.
-    public nonisolated static let topic = "com.alannguyen.watchclaw.watch"
+    public nonisolated static let topic = "com.alannguyen.onair.watch"
 
     public var teamId: String { didSet { defaults.set(teamId, forKey: "apns.teamId") } }
     public var keyId: String { didSet { defaults.set(keyId, forKey: "apns.keyId") } }
     /// Development (Xcode-installed) apps get sandbox tokens.
     public var sandbox: Bool { didSet { defaults.set(sandbox, forKey: "apns.sandbox") } }
-    public private(set) var hasKey: Bool
+    public private(set) var hasKey = false
 
     @ObservationIgnored private let defaults: UserDefaults
-    private static let keychainService = "watchClaw.apns.key"
+    /// Set once the Keychain is unlocked; holds the key.
+    @ObservationIgnored private var store: SecretStore?
+    @ObservationIgnored private var key: P256.Signing.PrivateKey?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         teamId = defaults.string(forKey: "apns.teamId") ?? ""
         keyId = defaults.string(forKey: "apns.keyId") ?? ""
         sandbox = defaults.object(forKey: "apns.sandbox") as? Bool ?? true
-        hasKey = (try? Self.readKey()) != nil
+    }
+
+    /// Takes the key from the unlocked secrets; `importKey` saves through `store`.
+    public func use(_ secrets: Secrets, store: SecretStore) {
+        self.store = store
+        key = secrets.apnsKey.flatMap { try? P256.Signing.PrivateKey(pemRepresentation: $0) }
+        hasKey = key != nil
     }
 
     /// Complete credentials, or nil while anything is missing (then no pushes are sent).
     public func credentials() -> APNsCredentials? {
         let teamId = teamId.trimmingCharacters(in: .whitespaces)
         let keyId = keyId.trimmingCharacters(in: .whitespaces)
-        guard !teamId.isEmpty, !keyId.isEmpty, let key = try? Self.readKey() else { return nil }
+        guard !teamId.isEmpty, !keyId.isEmpty, let key else { return nil }
         return APNsCredentials(teamId: teamId, keyId: keyId, privateKey: key, topic: Self.topic, sandbox: sandbox)
     }
 
     /// Imports an `AuthKey_XXXXXXXXXX.p8` file into the Keychain. The key ID is taken from the
     /// file name when it follows Apple's naming.
-    public func importKey(from url: URL) throws {
+    public func importKey(from url: URL) async throws {
+        guard let store else { throw IdentityError.keychain(errSecNotAvailable) }
         let pem = try String(contentsOf: url, encoding: .utf8)
-        _ = try P256.Signing.PrivateKey(pemRepresentation: pem) // validate before storing
-        let base: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: Self.keychainService]
-        SecItemDelete(base as CFDictionary)
-        var item = base
-        item[kSecValueData] = Data(pem.utf8)
-        item[kSecAttrLabel] = "watchClaw APNs key"
-        let status = SecItemAdd(item as CFDictionary, nil)
-        guard status == errSecSuccess else { throw IdentityError.keychain(status) }
+        let key = try P256.Signing.PrivateKey(pemRepresentation: pem) // validate before storing
+        try await store.update { $0.apnsKey = pem }
+        self.key = key
         hasKey = true
         let name = url.deletingPathExtension().lastPathComponent
         if name.hasPrefix("AuthKey_") { keyId = String(name.dropFirst("AuthKey_".count)) }
-    }
-
-    private static func readKey() throws -> P256.Signing.PrivateKey? {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword, kSecAttrService: keychainService, kSecReturnData: true,
-        ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data, let pem = String(data: data, encoding: .utf8)
-        else { return nil }
-        return try P256.Signing.PrivateKey(pemRepresentation: pem)
     }
 }
 

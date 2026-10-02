@@ -1,15 +1,15 @@
 import Foundation
 import Observation
 import UniformTypeIdentifiers
-import WatchClawKit
+import OnAirKit
 
 extension UTType {
-    /// `.watchclawtheme` files (JSON), declared in the app's Info.plist.
-    static let watchClawTheme = UTType(exportedAs: "com.alannguyen.watchclaw.theme", conformingTo: .json)
+    /// `.onairtheme` files (JSON), declared in the app's Info.plist.
+    static let onAirTheme = UTType(exportedAs: "com.alannguyen.onair.theme", conformingTo: .json)
 }
 
 /// Built-in and installed themes, and which one the watch uses. Installed themes are stored
-/// as validated `.watchclawtheme` files in the app's Application Support folder.
+/// as validated `.onairtheme` files in the app's Application Support folder.
 @MainActor @Observable
 final class ThemeLibrary {
     private(set) var installed: [WatchTheme] = []
@@ -26,13 +26,13 @@ final class ThemeLibrary {
     ) {
         self.folder = folder
         self.defaults = defaults
-        selectedID = defaults.string(forKey: "theme.selected") ?? WatchTheme.classic.id
+        selectedID = defaults.string(forKey: "theme.selected") ?? WatchTheme.cloudy.id
         reload()
-        if !all.contains(where: { $0.id == selectedID }) { selectedID = WatchTheme.classic.id }
+        if !all.contains(where: { $0.id == selectedID }) { selectedID = WatchTheme.cloudy.id }
     }
 
     var all: [WatchTheme] { WatchTheme.builtIns + installed }
-    var selected: WatchTheme { all.first { $0.id == selectedID } ?? .classic }
+    var selected: WatchTheme { all.first { $0.id == selectedID } ?? .cloudy }
 
     func isBuiltIn(_ theme: WatchTheme) -> Bool { WatchTheme.builtIns.contains { $0.id == theme.id } }
 
@@ -59,26 +59,26 @@ final class ThemeLibrary {
         guard installed.contains(where: { $0.id == id }) else { return }
         try? FileManager.default.removeItem(at: file(for: id))
         reload()
-        if selectedID == id { select(WatchTheme.classic.id) }
+        if selectedID == id { select(WatchTheme.cloudy.id) }
     }
 
-    /// A `<Name>.watchclawtheme` copy for sharing.
+    /// A `<Name>.onairtheme` copy for sharing.
     func exportFile(_ theme: WatchTheme) throws -> URL {
         let safeName = theme.name.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "-")
-        let url = URL.temporaryDirectory.appending(path: "\(safeName).watchclawtheme")
+        let url = URL.temporaryDirectory.appending(path: "\(safeName).onairtheme")
         try theme.fileData().write(to: url, options: .atomic)
         return url
     }
 
     private func file(for id: String) -> URL {
-        folder.appending(path: "\(id).watchclawtheme")
+        folder.appending(path: "\(id).onairtheme")
     }
 
     /// Loads installed files, skipping any that no longer validate.
     private func reload() {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         installed = files
-            .filter { $0.pathExtension == "watchclawtheme" }
+            .filter { $0.pathExtension == "onairtheme" }
             .compactMap { try? Data(contentsOf: $0) }
             .compactMap { try? WatchTheme.load($0) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

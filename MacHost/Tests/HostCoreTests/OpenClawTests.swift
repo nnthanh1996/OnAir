@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 /// A stand-in OpenClaw gateway (protocol v4 over plain WebSocket on loopback). It checks the
@@ -162,7 +162,7 @@ final class OpenClawGatewayTests {
 
     @Test func nonLocalGatewayIsRefused() {
         gateway.start(url: URL(string: "ws://192.168.1.9:18789")!, token: nil)
-        #expect(gateway.state == .failed("192.168.1.9 isn't on this Mac; watchClaw only connects to a local OpenClaw gateway"))
+        #expect(gateway.state == .failed("192.168.1.9 isn't on this Mac; OnAir only connects to a local OpenClaw gateway"))
     }
 
     @Test func approvalBecomesAWatchPromptAndTheAnswerIsRelayed() async throws {

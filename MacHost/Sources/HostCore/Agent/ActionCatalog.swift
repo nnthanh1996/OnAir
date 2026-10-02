@@ -1,5 +1,5 @@
 import Foundation
-import WatchClawKit
+import OnAirKit
 
 /// Everything the agent is allowed to do. A model can only *name* one of these; it never
 /// supplies code, scripts or shell text.

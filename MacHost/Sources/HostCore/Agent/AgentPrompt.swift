@@ -1,5 +1,5 @@
 import Foundation
-import WatchClawKit
+import OnAirKit
 
 /// What every model backend is asked, and the shape it must answer in.
 public enum AgentPrompt {

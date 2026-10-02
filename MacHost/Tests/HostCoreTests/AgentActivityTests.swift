@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 @MainActor

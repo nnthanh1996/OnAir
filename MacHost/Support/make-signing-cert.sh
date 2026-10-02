@@ -1,8 +1,8 @@
 #!/bin/sh
 # Creates a self-signed code-signing certificate in the login keychain, once.
 #
-# Why: macOS remembers Keychain "Always Allow" and privacy permissions (Bluetooth, Speech
-# Recognition, Automation) per code signature. The default ad-hoc signature changes on every
+# Why: macOS remembers Keychain "Always Allow" and privacy permissions (Bluetooth,
+# Automation) per code signature. The default ad-hoc signature changes on every
 # build, so macOS asks again each time. Signing every build with this one certificate keeps
 # the signature stable. It is only for this Mac; it is not trusted anywhere else.
 set -e

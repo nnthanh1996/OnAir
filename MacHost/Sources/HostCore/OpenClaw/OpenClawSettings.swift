@@ -3,23 +3,29 @@ import Observation
 import Security
 
 /// Where the local OpenClaw gateway is and how to authenticate. The gateway token (from
-/// `gateway.auth.token` in ~/.openclaw/openclaw.json) is kept in the Keychain.
+/// `gateway.auth.token` in ~/.openclaw/openclaw.json) is kept in the Keychain (`SecretStore`).
 @MainActor @Observable
 public final class OpenClawSettings {
     public var enabled: Bool { didSet { defaults.set(enabled, forKey: "openclaw.enabled") } }
     public var gatewayURL: String { didSet { defaults.set(gatewayURL, forKey: "openclaw.url") } }
-    public private(set) var hasToken: Bool
+    public private(set) var hasToken = false
 
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let keychainService: String
+    /// Set once the Keychain is unlocked; holds the token.
+    @ObservationIgnored private var store: SecretStore?
+    @ObservationIgnored private var cachedToken: String?
 
-    public init(defaults: UserDefaults = .standard, keychainService: String = "watchClaw.openclaw.token") {
+    public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.keychainService = keychainService
         enabled = defaults.bool(forKey: "openclaw.enabled")
         gatewayURL = defaults.string(forKey: "openclaw.url") ?? "ws://127.0.0.1:18789"
-        hasToken = false
-        hasToken = token() != nil
+    }
+
+    /// Takes the token from the unlocked secrets; `setToken` saves through `store`.
+    public func use(_ secrets: Secrets, store: SecretStore) {
+        self.store = store
+        cachedToken = secrets.openClawToken
+        hasToken = cachedToken != nil
     }
 
     /// The gateway URL if it is a ws(s) URL on this Mac.
@@ -31,24 +37,15 @@ public final class OpenClawSettings {
     }
 
     public func token() -> String? {
-        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: keychainService, kSecReturnData: true]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        cachedToken
     }
 
     /// Stores the token (an empty string removes it).
-    public func setToken(_ token: String) throws {
-        let base: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: keychainService]
-        SecItemDelete(base as CFDictionary)
+    public func setToken(_ token: String) async throws {
+        guard let store else { throw IdentityError.keychain(errSecNotAvailable) }
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !token.isEmpty {
-            var item = base
-            item[kSecValueData] = Data(token.utf8)
-            item[kSecAttrLabel] = "watchClaw OpenClaw gateway token"
-            let status = SecItemAdd(item as CFDictionary, nil)
-            guard status == errSecSuccess else { throw IdentityError.keychain(status) }
-        }
-        hasToken = !token.isEmpty
+        try await store.update { $0.openClawToken = token.isEmpty ? nil : token }
+        cachedToken = token.isEmpty ? nil : token
+        hasToken = cachedToken != nil
     }
 }

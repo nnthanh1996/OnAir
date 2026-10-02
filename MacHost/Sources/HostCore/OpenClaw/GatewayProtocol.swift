@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
 import Security
-import WatchClawKit
+import OnAirKit
 
-/// Arbitrary JSON, for OpenClaw gateway payloads whose shape watchClaw only partly reads.
+/// Arbitrary JSON, for OpenClaw gateway payloads whose shape OnAir only partly reads.
 public enum JSONValue: Codable, Sendable, Equatable {
     case null
     case bool(Bool)
@@ -73,7 +73,7 @@ struct GatewayFrame: Codable, Sendable {
     }
 }
 
-/// watchClaw's device identity toward OpenClaw: an Ed25519 key, as OpenClaw's own clients use.
+/// OnAir's device identity toward OpenClaw: an Ed25519 key, as OpenClaw's own clients use.
 /// deviceId = hex SHA-256 of the raw public key; key and signatures travel as base64url.
 public struct OpenClawIdentity: Sendable {
     let privateKey: Curve25519.Signing.PrivateKey
@@ -102,27 +102,11 @@ public struct OpenClawIdentity: Sendable {
          String(signedAtMs), token ?? "", nonce].joined(separator: "|")
     }
 
-    private static let service = "watchClaw.openclaw.device"
-
-    /// Loads the Ed25519 key from the Keychain, creating it on first use.
-    public static func loadOrCreate() throws -> OpenClawIdentity {
-        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecReturnData: true]
-        var item: CFTypeRef?
-        switch SecItemCopyMatching(query as CFDictionary, &item) {
-        case errSecSuccess:
-            guard let data = item as? Data else { throw IdentityError.keychain(errSecDecode) }
-            return OpenClawIdentity(privateKey: try Curve25519.Signing.PrivateKey(rawRepresentation: data))
-        case errSecItemNotFound:
-            let identity = OpenClawIdentity(privateKey: Curve25519.Signing.PrivateKey())
-            let add: [CFString: Any] = [
-                kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                kSecAttrLabel: "watchClaw OpenClaw device key", kSecValueData: identity.privateKey.rawRepresentation,
-            ]
-            let status = SecItemAdd(add as CFDictionary, nil)
-            guard status == errSecSuccess else { throw IdentityError.keychain(status) }
-            return identity
-        case let status:
-            throw IdentityError.keychain(status)
+    /// The Ed25519 key from `store`, created and saved on first use.
+    public static func load(from store: SecretStore) async throws -> OpenClawIdentity {
+        let secrets = try await store.update { secrets in
+            if secrets.openClawKey == nil { secrets.openClawKey = Curve25519.Signing.PrivateKey().rawRepresentation }
         }
+        return OpenClawIdentity(privateKey: try Curve25519.Signing.PrivateKey(rawRepresentation: secrets.openClawKey ?? Data()))
     }
 }

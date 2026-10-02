@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import FoundationModels
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 struct ProposalValidatorTests {
@@ -192,48 +192,6 @@ struct RouterAskTests {
         #expect(try messages(channel) == [.thinking(askId: id), .result(ok: true, message: "handled open notes")])
     }
 
-    func askVoice(_ audio: Data, on channel: FakeChannel, id: UUID = UUID()) async throws {
-        let session = router.open(channel)
-        let frame = try Frame.seal(.askVoice(id: id, audio: audio), keyId: device.publicKey.keyId) { try device.signature(for: $0) }
-        await router.receive(try frame.encoded(), from: session)
-    }
-
-    @Test func voiceRequestIsTranscribedThenHandled() async throws {
-        router.askHandler = { text in (true, "handled \(text)") }
-        router.transcribe = { audio in "open notes (\(audio.count) bytes)" }
-        let channel = FakeChannel()
-        let id = UUID()
-        try await askVoice(Data(repeating: 1, count: 20), on: channel, id: id)
-        #expect(await eventually { channel.sent.count == 2 })
-        #expect(try messages(channel) == [.thinking(askId: id), .result(ok: true, message: "handled open notes (20 bytes)")])
-    }
-
-    @Test func failedVoiceRequestSaysWhatWasHeard() async throws {
-        router.askHandler = { _ in (false, "No app named “Nots”") }
-        router.transcribe = { _ in "open nots" }
-        let channel = FakeChannel()
-        try await askVoice(Data([1]), on: channel)
-        #expect(await eventually { channel.sent.count == 2 })
-        #expect(try messages(channel).last == .result(ok: false, message: "Heard “open nots”. No app named “Nots”"))
-    }
-
-    @Test func untranscribableVoiceRequestReportsWhy() async throws {
-        router.askHandler = { _ in (true, "should not run") }
-        router.transcribe = { _ in throw VoiceTranscription.Failure.nothingHeard }
-        let channel = FakeChannel()
-        try await askVoice(Data([1]), on: channel)
-        #expect(await eventually { channel.sent.count == 2 })
-        #expect(try messages(channel).last == .result(ok: false, message: "Didn't catch that. Try again a little closer to the watch."))
-    }
-
-    @Test func oversizedRecordingIsRejectedUpFront() async throws {
-        router.askHandler = { _ in (true, "should not run") }
-        router.transcribe = { _ in "x" }
-        let channel = FakeChannel()
-        try await askVoice(Data(count: SessionRouter.maxVoiceBytes + 1), on: channel)
-        #expect(try messages(channel) == [.error(code: "ask", message: "That recording is too long; keep it under 10 seconds")])
-    }
-
     @Test func askWithoutHandlerIsUnsupported() async throws {
         let channel = FakeChannel()
         try await ask("open notes", on: channel)
@@ -260,8 +218,8 @@ struct ActionRunnerTests {
 }
 
 /// Real on-device model; opt-in because results vary and it needs Apple Intelligence:
-///   WATCHCLAW_MODEL_EVAL=1 swift test --filter ModelEval
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["WATCHCLAW_MODEL_EVAL"] != nil
+///   ONAIR_MODEL_EVAL=1 swift test --filter ModelEval
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["ONAIR_MODEL_EVAL"] != nil
                 && SystemLanguageModel.default.availability == .available))
 struct ModelEvalTests {
     @Test(arguments: [
@@ -292,7 +250,7 @@ struct ModelEvalTests {
 /// Whole voice path over the real TLS WebSocket with the real on-device model (actions faked,
 /// so nothing opens on this Mac). Opt-in like ModelEvalTests.
 @MainActor
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["WATCHCLAW_MODEL_EVAL"] != nil
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["ONAIR_MODEL_EVAL"] != nil
                 && SystemLanguageModel.default.availability == .available))
 final class VoiceRoundTripTests {
     let identity = Identity(privateKey: P256.Signing.PrivateKey())

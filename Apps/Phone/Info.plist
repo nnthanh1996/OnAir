@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>watchClaw</string>
+	<string>OnAir</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>watchClaw Theme</string>
+			<string>OnAir Theme</string>
 			<key>LSHandlerRank</key>
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.alannguyen.watchclaw.theme</string>
+				<string>com.alannguyen.onair.theme</string>
 			</array>
 		</dict>
 	</array>
@@ -35,10 +35,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.alannguyen.watchclaw.pair</string>
+			<string>com.alannguyen.onair.pair</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>watchclaw</string>
+				<string>onair</string>
 			</array>
 		</dict>
 	</array>
@@ -47,7 +47,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>watchClaw scans the pairing QR code shown by watchClaw on your Mac.</string>
+	<string>OnAir scans the pairing QR code shown by OnAir on your Mac.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
@@ -62,18 +62,18 @@
 				<string>public.json</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>watchClaw Theme</string>
+			<string>OnAir Theme</string>
 			<key>UTTypeIdentifier</key>
-			<string>com.alannguyen.watchclaw.theme</string>
+			<string>com.alannguyen.onair.theme</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
 				<array>
-					<string>watchclawtheme</string>
+					<string>onairtheme</string>
 				</array>
 				<key>public.mime-type</key>
 				<array>
-					<string>application/vnd.watchclaw.theme+json</string>
+					<string>application/vnd.onair.theme+json</string>
 				</array>
 			</dict>
 		</dict>

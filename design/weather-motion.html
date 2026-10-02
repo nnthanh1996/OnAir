@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OnAir weather motion</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: #0d0e14; color: #e9ecf4;
+    font: 15px/1.4 -apple-system, "SF Pro Text", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; padding: 48px 16px 64px;
+  }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 6px; text-align: center; letter-spacing: .2px; }
+  p.sub { margin: 0 0 40px; color: #8b91a3; text-align: center; max-width: 520px; }
+  .row { display: flex; gap: 56px; flex-wrap: wrap; justify-content: center; }
+  .cell { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+  .cell h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 1.6px; text-transform: uppercase; color: #8b91a3; }
+  .stage { width: 333px; height: 397px; }
+  .watch {
+    width: 208px; height: 248px; position: relative; transform: scale(1.6); transform-origin: 0 0;
+    border-radius: 40px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.06);
+  }
+  .watch canvas { position: absolute; inset: 0; width: 208px; height: 248px; display: block; }
+  .t, .d { position: absolute; left: 0; width: 208px; text-align: center; color: #fff; transition: opacity .35s ease; }
+  .t { top: 158px; font-size: 16px; font-weight: 700; letter-spacing: .1px; }
+  .d { top: 182px; font-size: 11px; color: rgba(255,255,255,.88); }
+  .fade { opacity: 0; }
+  .ctl { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  button {
+    font: inherit; font-size: 13px; color: #c9cee0; background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.10); border-radius: 999px; padding: 7px 14px; cursor: pointer;
+    transition: background .25s ease, color .25s ease, border-color .25s ease;
+  }
+  button:hover { background: rgba(255,255,255,.10); }
+  button[aria-pressed="true"] { background: rgba(255,255,255,.92); color: #11131a; border-color: transparent; }
+  button.strike { border-color: rgba(190,200,255,.4); color: #cfd8ff; }
+  button.strike:hover { background: rgba(190,200,255,.12); }
+  .note { margin-top: 44px; color: #6c7286; font-size: 12px; text-align: center; max-width: 560px; }
+  @media (max-width: 480px) { .stage { transform: scale(.9); transform-origin: top center; margin-bottom: -40px; } }
+</style>
+</head>
+<body>
+<h1>OnAir · weather motion</h1>
+<p class="sub">Live prototype of the four weather themes. Switch the watch state to see the scene settle, brighten or clear.</p>
+<div class="row" id="row"></div>
+<p class="note">Timing is real-time and eased: strikes pre-glow inside the cloud for 0.7s, flash twice (about 80ms apart) and decay over roughly a second; rain is a blurred grey-green world with warm bokeh behind a pane of borderless glassy beads and rivulets; in the porthole, drops land, swell and slide in stick-slip hops, stretching as they speed up and leaving beads behind. Reduced-motion turns off flashes and slows the rain.</p>
+
+<script>
+(() => {
+  const W = 208, H = 248, Z = 1.6;
+  const DPR = Math.min(window.devicePixelRatio || 1, 2), S = DPR * Z;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const mix = (a, b, t) => { const A = hex(a), B = hex(b); return `rgb(${A.map((v, i) => Math.round(lerp(v, B[i], t))).join(',')})`; };
+
+  function rr(c, x, y, w, h, r) {
+    c.beginPath();
+    if (c.roundRect) c.roundRect(x, y, w, h, r);
+    else { c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  }
+  function blob(c, x, y, rx, ry, rgb, a) {
+    if (a <= 0.003) return;
+    c.save(); c.translate(x, y); c.scale(1, ry / rx);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, `rgba(${rgb},${clamp(a)})`); g.addColorStop(1, `rgba(${rgb},0)`);
+    c.fillStyle = g; c.beginPath(); c.arc(0, 0, rx, 0, Math.PI * 2); c.fill(); c.restore();
+  }
+  function sky(c, pal, cl) {
+    const g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, mix(pal.a[0], pal.c[0], cl)); g.addColorStop(.55, mix(pal.a[1], pal.c[1], cl)); g.addColorStop(1, mix(pal.a[2], pal.c[2], cl));
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+  }
+
+  // A water bead as a clear lens with no outline: the world flipped inside (dark high, bright low),
+  // soft shading instead of an edge, one sharp highlight. Moving drops (long > 1) become tear drops:
+  // round belly below, tapering to a point above.
+  function bead(c, x, y, r, a, long = 1) {
+    const rx = r * .8, ry = r * 1.08 * long, tear = long > 1.05;
+    const shape = () => {
+      c.beginPath();
+      if (!tear) { c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); return; }
+      c.moveTo(0, -ry);
+      c.bezierCurveTo(rx * .25, -ry * .35, rx, -ry * .05, rx, ry * .45);
+      c.bezierCurveTo(rx, ry * .85, rx * .55, ry, 0, ry);
+      c.bezierCurveTo(-rx * .55, ry, -rx, ry * .85, -rx, ry * .45);
+      c.bezierCurveTo(-rx, -ry * .05, -rx * .25, -ry * .35, 0, -ry);
+    };
+    c.save(); c.translate(x, y);
+    c.save(); c.translate(rx * .2, ry * .3); c.scale(1.12, 1.08); c.fillStyle = `rgba(0,0,0,${.1 * a})`; shape(); c.fill(); c.restore();   // soft shadow on the pane
+    c.save(); shape(); c.clip();
+    const g = c.createLinearGradient(0, -ry, 0, ry);
+    g.addColorStop(0, `rgba(8,18,20,${.2 * a})`); g.addColorStop(.5, `rgba(70,96,98,${.04 * a})`); g.addColorStop(1, `rgba(222,238,234,${.42 * a})`);
+    c.fillStyle = g; c.fillRect(-rx, -ry, rx * 2, ry * 2);
+    c.scale(1, ry / rx);
+    const e = c.createRadialGradient(0, rx * .15, rx * .3, 0, rx * .15, rx * 1.05);                 // faint rim shading, never a line
+    e.addColorStop(0, 'rgba(4,12,14,0)'); e.addColorStop(1, `rgba(4,12,14,${.16 * a})`);
+    c.fillStyle = e; c.fillRect(-rx, -rx * 1.5, rx * 2, rx * 3);
+    c.restore();
+    c.save(); shape(); c.clip();
+    const lo = c.createRadialGradient(0, ry * .7, 0, 0, ry * .7, rx * 1.1);                         // light gathering at the bottom
+    lo.addColorStop(0, `rgba(240,250,246,${.45 * a})`); lo.addColorStop(1, 'rgba(240,250,246,0)');
+    c.fillStyle = lo; c.fillRect(-rx, 0, rx * 2, ry); c.restore();
+    if (r > 1.2) { c.fillStyle = `rgba(255,255,255,${.9 * a})`; c.beginPath(); c.ellipse(-rx * .36, -ry * .2, Math.max(.35, r * .16), Math.max(.3, r * .12 * Math.min(long, 1.6)), -.4, 0, Math.PI * 2); c.fill(); }
+    c.restore();
+  }
+  const sm = x => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+  function seeded(seed) { let a = (seed * 2654435761 + 1234567) >>> 0; return { next() { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }, range(lo, hi) { return lo + this.next() * (hi - lo); } }; }
+  // Stick-slip: cling, lurch, cling again, gaining speed as the drop gathers weight.
+  function slide(p) { const steps = 7, q = Math.pow(Math.min(1, Math.max(0, p)), 1.3) * steps, n = Math.floor(q); return Math.min(1, (n + sm((q - n) / .4)) / steps); }
+  // Drizzle that lands (tiny ring, swells, later dries) and bigger drops that slide in lurches,
+  // stretch while moving and leave a wet trail with small beads. A pure function of the clock.
+  function glassDrops(c, fw, fh, time, i0, clear, dens = 1) {
+    const open = 1 - clear;
+    for (let i = 0; i < Math.floor((12 + 16 * i0) * dens); i++) {
+      const R = seeded(i * 613 + 5), life = R.range(5.5, 6.5), off = R.range(0, life), n = Math.floor((time + off) / life), u = time + off - n * life;
+      const P = seeded(n * 31 + i * 11), x = P.range(.1, .9) * fw, y = P.range(.05, .9) * fh, size = P.range(.9, 1.8), settle = sm((life - u) / 1.5) * open;
+      if (u < .4) { const ring = u / .4, reach = 1.5 + 4 * ring; c.strokeStyle = `rgba(255,255,255,${.5 * (1 - ring) * open})`; c.lineWidth = .6; c.beginPath(); c.arc(x, y, reach, 0, 6.3); c.stroke(); }
+      bead(c, x, y, size * sm(u / 2), settle);
+    }
+    for (let i = 0; i < Math.floor((5 + 8 * i0) * dens); i++) {
+      const R = seeded(i * 977 + 41), length = R.range(8, 12), off = R.range(0, length), n = Math.floor((time + off) / length), u = time + off - n * length;
+      const P = seeded(n * 53 + i * 7), x0 = P.range(.12, .88) * fw, y0 = P.range(.0, .3) * fh, full = P.range(2.8, 4.2), wait = 2.5, travel = fh - y0 + 30;
+      const radius = u < wait ? 1 + (full - 1) * sm(u / wait) : Math.max(1.6, full - (u - wait) * .05);
+      const prog = Math.max(0, (u - wait) / (length - wait)), y = y0 + travel * slide(prog);
+      if (y >= fh + 12) continue;
+      const sway = yy => x0 + Math.sin(yy * .11 + i) * .5, fade = sm(u / .8) * open, dry = (1 - sm((u - (length - 1.5)) / 1.5)) * fade;
+      if (y > y0 + 1) {
+        const gr = c.createLinearGradient(0, y0, 0, y); gr.addColorStop(0, 'rgba(220,236,234,0)'); gr.addColorStop(1, `rgba(220,236,234,${.3 * fade})`);
+        c.strokeStyle = gr; c.lineWidth = radius * .45; c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(sway(y0), y0);
+        for (let ty = y0 + 3; ty < y; ty += 3) c.lineTo(sway(ty), ty);
+        c.lineTo(sway(y), y); c.stroke();
+        const L = seeded(n * 17 + i * 3);
+        for (let k = 1; k <= 5; k++) { const by = y0 + (k * .17 + L.range(-.04, .04)) * travel, sz = L.range(.5, 1.2), side = L.range(-1.2, 1.2); if (by < y - 4) bead(c, sway(by) + side, by, sz, dry); }
+      }
+      const speed = (slide(prog + .01) - slide(prog)) * travel / (.01 * (length - wait));
+      bead(c, sway(y), y, radius * 1.1, fade, 1 + Math.min(.9, speed / 160));
+    }
+  }
+
+  /* ---------------- THUNDER ---------------- */
+  const THUNDER_STATES = {
+    Listening: { i: .5, gap: [6, 10] }, Working: { i: 1, gap: [2.4, 4.4] },
+    Question: { i: .5, gap: [7, 11] }, Sent: { i: .1, gap: null }
+  };
+  function jag(a, b, disp, depth) {
+    let p = [a, b];
+    for (let d = 0; d < depth; d++) {
+      const n = [p[0]];
+      for (let i = 0; i < p.length - 1; i++) n.push([(p[i][0] + p[i + 1][0]) / 2 + rnd(-disp, disp), (p[i][1] + p[i + 1][1]) / 2], p[i + 1]);
+      p = n; disp *= .55;
+    }
+    return p;
+  }
+  function genBolt() {
+    const x0 = rnd(84, 124), pts = jag([x0, -6], [x0 + rnd(-38, 10), rnd(150, 185)], 26, 4), br = [];
+    for (let b = 0; b < 2; b++) {
+      const s = pts[Math.floor(rnd(pts.length * .25, pts.length * .7))], dir = Math.random() < .5 ? -1 : 1;
+      br.push(jag(s, [s[0] + dir * rnd(22, 42), s[1] + rnd(40, 80)], 10, 3));
+    }
+    return [pts, ...br];
+  }
+  function thunder() {
+    const pal = { a: ['#1A1230', '#33264F', '#54447A'], c: ['#4A3A78', '#8A78B8', '#E4C4C4'] };
+    let clock = 0, next = rnd(1.5, 3), strike = null, bolt = null, env = 0, pre = 0, tail = 0, boltA = 0;
+    function begin() { strike = { t0: clock + .7 }; bolt = genBolt(); }
+    return {
+      accent: '#FFD84A', action: '⚡ Strike',
+      details: { Listening: 'Say “Ask OnAir” to Siri', Working: 'Claude is editing 3 files', Question: 'Allow Claude to run tests?', Sent: 'Claude has your answer' },
+      strikeNow() { if (!reduce && !strike) begin(); },
+      get env() { return env; },
+      update(dt, k, state) {
+        clock += dt;
+        const cfg = THUNDER_STATES[state];
+        if (!strike && cfg.gap && !reduce) { next -= dt; if (next <= 0) begin(); }
+        pre = tail = env = boltA = 0;
+        if (strike) {
+          const d = clock - strike.t0;
+          if (d < 0) pre = smooth(1 + d / .7);
+          else {
+            const p1 = Math.exp(-d / .11), p2 = d > .15 ? .72 * Math.exp(-(d - .15) / .14) : 0;
+            env = Math.max(p1, p2); tail = .55 * Math.exp(-d / .75);
+            boltA = d < .7 ? Math.max(Math.exp(-d / .09), d > .15 ? .8 * Math.exp(-(d - .15) / .11) : 0) : 0;
+          }
+          if (d > 2.2) { strike = null; bolt = null; next = cfg.gap ? rnd(...cfg.gap) : 3; }
+        }
+      },
+      scene(c, t, k) {
+        const cl = k.clear, dk = 1 - .5 * cl;
+        sky(c, pal, cl);
+        const d1 = Math.sin(t * .07) * 14, d2 = Math.sin(t * .05 + 2) * 20;
+        blob(c, -20 + d1, -6, 170, 70, '14,9,28', .95 * dk);
+        blob(c, 40 + d2, 30, 95, 48, '44,32,78', .9 * dk);
+        blob(c, 150 - d1, 20, 90, 55, '32,24,62', .9 * dk);
+        const glow = (.14 + .05 * Math.sin(t * .6) + .5 * pre + .55 * tail + .8 * env) * (1 - cl);
+        blob(c, 100, 52, 105, 52, '176,146,245', glow * (.6 + .5 * k.i));
+        blob(c, 30 + d2 * .5, 236, 125, 52, '26,20,48', .9 * (1 - .6 * cl));
+        blob(c, 170 - d1, 242, 115, 46, '20,14,38', .85 * (1 - .6 * cl));
+        blob(c, 110, 215, 150, 62, '255,206,150', .75 * cl);
+        if (bolt && boltA > .01) {
+          c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+          for (const [w, a, col] of [[12, .10, '255,216,74'], [6, .26, '255,216,74'], [2.6, .85, '255,243,176'], [1.1, 1, '255,255,255']]) {
+            c.lineWidth = w; c.strokeStyle = `rgba(${col},${a * boltA})`;
+            bolt.forEach((p, i) => { c.lineWidth = i ? w * .6 : w; c.beginPath(); p.forEach(([x, y], j) => j ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); });
+          }
+          c.restore();
+        }
+        const wash = .3 * env + .07 * tail;
+        if (wash > .003) { c.fillStyle = `rgba(255,240,190,${wash})`; c.fillRect(0, 0, W, H); }
+      },
+      pane() {}, rim() { return env > .02 ? { color: '255,240,170', a: env } : null; }
+    };
+  }
+
+  /* ---------------- RAINING ---------------- */
+  const RAIN_STATES = { Listening: { i: .4 }, Working: { i: 1 }, Question: { i: .4 }, Sent: { i: .05 } };
+  function rain() {
+    const pal = { a: ['#2C3E40', '#4E6466', '#8AA0A0'], c: ['#4A6A80', '#88AABA', '#E2EEEC'] };
+    const layers = [{ n: 16, sp: 120, len: 7, a: .1, w: .7 }].map(L => ({ ...L, p: Array.from({ length: L.n }, () => ({ x: rnd(-20, W + 20), y: rnd(-30, H) })) }));
+    let clock = 0, ripples = [], spawnR = 0, inten = .4;
+    // Beads stuck to the glass: many tiny, a few big (r ~ 0.8..3.4), packed denser toward the top.
+    // Fine mist beads stay put; every visible drop and run is live (glassDrops).
+    const beads = Array.from({ length: 220 }, () => {
+      const r = .4 + .7 * Math.random();
+      return { x: rnd(0, W), y: Math.pow(Math.random(), 1.2) * H, r, s: rnd(.6, .9), long: 1 };
+    });
+    const bokeh = [[40, 196, 17, '255,150,70'], [150, 188, 20, '255,128,60'], [100, 214, 9, '255,196,120'], [182, 214, 11, '255,170,90']];
+    let layer = null;
+    const PANE = { x0: 76, x1: 132, y0: 44, y1: 136 };
+    return {
+      accent: '#4FD1C5',
+      details: { Listening: 'Say “Ask OnAir” to Siri', Working: 'Claude is editing 3 files', Question: 'Allow Claude to run tests?', Sent: 'Claude has your answer' },
+      strikeNow() {},
+      update(dt, k) {
+        clock += dt; inten = k.i; const m = reduce ? .3 : 1, dm = dt * m;
+        const wind = Math.sin(clock * .25) * .04 + .2;
+        for (const L of layers) {
+          const cnt = Math.round(L.n * clamp(inten)); L.cnt = cnt;
+          for (let i = 0; i < cnt; i++) {
+            const q = L.p[i]; q.y += L.sp * (.85 + .3 * inten) * dm; q.x -= L.sp * wind * .0 * dm;
+            if (q.y > H + 20) { q.y -= H + 60; q.x = rnd(-20, W + 30); }
+          }
+          L.wind = wind;
+        }
+        spawnR = 0;
+        while (spawnR > 1) { spawnR--; ripples.push({ x: rnd(10, W - 10), y: rnd(214, 238), t: 0, big: rnd(6, 11) }); }
+        ripples.forEach(r => r.t += dm / .95); ripples = ripples.filter(r => r.t < 1);
+      },
+      scene(c, t, k) {
+        const cl = k.clear;
+        sky(c, pal, cl);
+        // out-of-focus world behind the glass: pale overcast above, a dark teal band, soft lights below
+        const d1 = Math.sin(t * .05) * 10;
+        blob(c, 100 + d1, 112, 190, 34, '226,232,226', .6 * (1 - .6 * cl));
+        blob(c, 60 + d1, 50, 150, 60, '150,172,176', .5 * (1 - .6 * cl));
+        blob(c, 150 - d1, 150, 190, 70, '24,52,54', .75 * (1 - .6 * cl));
+        blob(c, 100, 232, 170, 64, '120,150,150', .5 * (1 + .3 * k.i));
+        for (const [x, y, r, rgb] of bokeh) blob(c, x + d1 * .5, y, r, r, rgb, .55 * (1 - .7 * cl));
+        blob(c, 110, 210, 150, 60, '255,240,200', .85 * cl);
+        c.save(); c.lineCap = 'round';
+        for (const L of layers) {
+          c.lineWidth = L.w; c.strokeStyle = `rgba(255,255,255,${L.a * (1 - .8 * cl)})`; c.beginPath();
+          for (let i = 0; i < L.cnt; i++) { const q = L.p[i]; c.moveTo(q.x, q.y); c.lineTo(q.x + L.wind * L.len, q.y - L.len); }
+          c.stroke();
+        }
+        const fade = (1 - cl) * (.6 + .4 * k.i);
+        if (!layer) {
+          const S = 3; layer = document.createElement('canvas'); layer.width = W * S; layer.height = H * S;
+          const lc = layer.getContext('2d'); lc.scale(S, S);
+          lc.lineCap = 'round';
+          for (const b of beads) bead(lc, b.x, b.y, b.r, b.s, b.long);
+        }
+        c.globalAlpha = fade; c.drawImage(layer, 0, 0, W, H); c.globalAlpha = 1;
+        if (cl < .9) glassDrops(c, W, H, reduce ? 40 : clock, k.i, cl, 2.2);
+        c.restore();
+      },
+      pane(c, k) {
+        // Drawn like the app does: in a 208-wide space scaled to the porthole.
+        const sc = (PANE.x1 - PANE.x0) / W;
+        c.save(); c.translate(PANE.x0, PANE.y0); c.scale(sc, sc);
+        if (k.clear < .9) glassDrops(c, W, (PANE.y1 - PANE.y0) / sc, reduce ? 40 : clock, k.i, k.clear);
+        c.restore();
+      },
+      rim(k) { return k.i > .8 ? { color: '79,209,197', a: .35 * k.i } : null; }
+    };
+  }
+
+  /* ---------------- CLOUDY ---------------- */
+  const CLOUDY_STATES = { Listening: { i: .5 }, Working: { i: 1 }, Question: { i: .5 }, Sent: { i: .3 } };
+  function cloudy() {
+    const NOON = ['#6C84A6', '#9FB2C8', '#DCE4EE'], WARM = ['#55648F', '#E39A86', '#F8D3A6'];
+    const CYCLE = 44;                                   // seconds for one sunrise -> sunset
+    const LAYERS = [
+      { n: 4, y: [16, 70], sc: [.5, .7], sp: [3, 5], a: .55 },
+      { n: 4, y: [60, 130], sc: [.8, 1.05], sp: [7, 10], a: .8 },
+      { n: 3, y: [140, 215], sc: [1.25, 1.6], sp: [13, 18], a: .95 }
+    ];
+    const clouds = [], SPAN = W + 260;
+    LAYERS.forEach((L, li) => { for (let i = 0; i < L.n; i++) clouds.push({ li, x: i / L.n * SPAN + rnd(-30, 30), y: rnd(...L.y), sc: rnd(...L.sc), sp: rnd(...L.sp), a: L.a }); });
+    const PUFF = [[-24, 5, 26, 16], [-2, -5, 32, 22], [24, 3, 27, 17], [0, 10, 44, 13]];
+    const mrgb = (A, B, t) => A.map((v, i) => Math.round(lerp(v, B[i], t))).join(',');
+    let clock = 0, drift = 0, gust = 1, tod = .28, target = null;
+    const setTime = s => { target = s; };
+    return {
+      accent: '#BCD0EA',
+      details: { Listening: 'Say “Ask OnAir” to Siri', Working: 'Claude is editing 3 files', Question: 'Allow Claude to run tests?', Sent: 'Claude has your answer' },
+      extras: [{ label: 'Sunrise', fn: () => setTime(.08) }, { label: 'Noon', fn: () => setTime(.5) }, { label: 'Sunset', fn: () => setTime(.92) }, { label: 'Auto', fn: () => setTime(null) }],
+      strikeNow() {}, rim() { return null; }, pane() {},
+      update(dt, k) {
+        const m = reduce ? .25 : 1; clock += dt * m;
+        gust += ((.8 + 1.1 * k.i) - gust) * (1 - Math.exp(-dt * 1.2)); drift += dt * m * gust;
+        if (target === null) tod = (tod + dt * m / CYCLE) % 1; else tod += (target - tod) * (1 - Math.exp(-dt * 2.2));
+      },
+      scene(c, t, k) {
+        const s = clamp(tod), u = clamp((s - .08) / .84), hgt = Math.sin(Math.PI * u), w = 1 - Math.pow(hgt, .55);
+        const dim = .55 + .45 * smooth(Math.min(s, 1 - s) / .12);
+        const g = c.createLinearGradient(0, 0, 0, H);
+        [0, .55, 1].forEach((p, i) => g.addColorStop(p, mix(NOON[i], WARM[i], w)));
+        c.fillStyle = g; c.fillRect(0, 0, W, H);
+        const sx = W * u, sy = H * (1 - hgt), sun = mrgb([255, 250, 235], [255, 150, 92], w);
+        blob(c, sx, sy, 150, 150, sun, (.5 + .3 * k.clear) * (.4 + .6 * dim));
+        blob(c, sx, sy, 70, 70, sun, .65 + .25 * k.clear);
+        const body = mrgb([238, 243, 250], [255, 206, 170], w * .8), shade = mrgb([96, 110, 134], [150, 108, 122], w);
+        const draw = cl => {
+          const x = (((cl.x + cl.sp * drift) % SPAN) + SPAN) % SPAN - 130, y = cl.y + Math.sin(t * .2 + cl.x) * 2;
+          const a = cl.a * (1 - .5 * k.clear), sc = cl.sc;
+          for (const [dx, dy, rx, ry] of PUFF) blob(c, x + dx * sc, y + dy * sc, rx * sc, ry * sc, body, a * .9);
+          blob(c, x, y + 12 * sc, 46 * sc, 11 * sc, shade, a * .5);
+          const prox = clamp(1 - Math.hypot(x - sx, y - sy) / 130);
+          blob(c, x + Math.sign(sx - x) * 10 * sc, y - 8 * sc, 26 * sc, 15 * sc, sun, a * .6 * (.25 + prox));
+        };
+        clouds.filter(q => q.li === 0).forEach(draw);
+        clouds.filter(q => q.li > 0).forEach(draw);
+        blob(c, 110, 252, 210, 62, mrgb([255, 255, 255], [255, 214, 176], w), .55);
+        if (dim < 1) { c.fillStyle = `rgba(10,16,34,${(1 - dim) * .45})`; c.fillRect(0, 0, W, H); }
+        blob(c, sx, sy, 40, 40, sun, .5);
+        c.fillStyle = `rgba(${sun},.95)`; c.beginPath(); c.arc(sx, sy, 26, 0, 6.3); c.fill();
+      }
+    };
+  }
+
+  /* ---------------- MID NIGHT ---------------- */
+  const NIGHT_STATES = { Listening: { i: .5, gap: [9, 15] }, Working: { i: 1, gap: [2.5, 4.5] }, Question: { i: .5, gap: [12, 18] }, Sent: { i: .2, gap: null } };
+  function night() {
+    const pal = { a: ['#050A1F', '#0E1B47', '#24397A'], c: ['#0A1236', '#213A80', '#6C7FB8'] };
+    const stars = Array.from({ length: 80 }, () => ({ x: rnd(0, W), y: rnd(0, 200), r: rnd(.4, 1.3), s: rnd(.4, 1.4), p: rnd(0, 6.3), a: rnd(.5, 1) }));
+    let clock = 0, next = rnd(2, 4), shoot = null;
+    const start = () => { shoot = { t: 0, x: rnd(20, 110), y: rnd(10, 60), dur: 1 }; };
+    return {
+      accent: '#AFC3FF',
+      details: { Listening: 'Say “Ask OnAir” to Siri', Working: 'Claude is editing 3 files', Question: 'Allow Claude to run tests?', Sent: 'Claude has your answer' },
+      action: '✦ Shooting star', strikeNow() { if (!reduce && !shoot) start(); }, rim() { return null; }, pane() {},
+      update(dt, k, state) {
+        clock += dt * (reduce ? .3 : 1);
+        const cfg = NIGHT_STATES[state];
+        if (shoot) { shoot.t += dt / shoot.dur; if (shoot.t >= 1) { shoot = null; next = cfg.gap ? rnd(...cfg.gap) : 5; } }
+        else if (cfg.gap && !reduce) { next -= dt; if (next <= 0) start(); }
+      },
+      scene(c, t, k) {
+        const cl = k.clear; sky(c, pal, cl);
+        blob(c, 110, 236, 190, 70, '255,180,140', .6 * cl);
+        const tw = 1 - .85 * cl;
+        for (const s of stars) {
+          const a = s.a * (.55 + .45 * Math.sin(clock * s.s + s.p)) * tw;
+          c.fillStyle = `rgba(226,234,255,${a})`; c.beginPath(); c.arc(s.x, s.y, s.r, 0, 6.3); c.fill();
+          if (s.r > 1) blob(c, s.x, s.y, 4, 4, '175,195,255', .25 * a);
+        }
+        blob(c, 40 + Math.sin(t * .04) * 22, 96, 120, 26, '90,116,190', .22 * (1 - cl));
+        blob(c, 170 - Math.sin(t * .05) * 22, 150, 110, 24, '90,116,190', .2 * (1 - cl));
+        const mx = 174 + Math.sin(t * .03) * 3, my = 36 + Math.sin(t * .05) * 2, breathe = .5 + .08 * Math.sin(t * .8);
+        blob(c, mx, my, 92, 92, '175,195,255', breathe * (1 - .5 * cl));
+        c.save(); c.beginPath(); c.rect(0, 0, W, H); c.arc(mx + 10, my - 7.5, 22, 0, 6.3); c.clip('evenodd');
+        c.fillStyle = '#E9EEFF'; c.beginPath(); c.arc(mx, my, 24, 0, 6.3); c.fill(); c.restore();
+        if (shoot) {
+          const e = shoot.t, head = smooth(e) * 120, a = Math.sin(Math.PI * clamp(e)) ;
+          const hx = shoot.x + head * .88, hy = shoot.y + head * .48, tx = hx - 46 * .88, ty = hy - 46 * .48;
+          const g = c.createLinearGradient(tx, ty, hx, hy); g.addColorStop(0, 'rgba(207,224,255,0)'); g.addColorStop(1, `rgba(255,255,255,${a})`);
+          c.strokeStyle = g; c.lineWidth = 1.6; c.lineCap = 'round'; c.beginPath(); c.moveTo(tx, ty); c.lineTo(hx, hy); c.stroke();
+          blob(c, hx, hy, 8, 8, '175,195,255', .7 * a);
+        }
+      }
+    };
+  }
+
+  /* ---------------- WATCH SHELL ---------------- */
+  const TITLES = { Listening: 'Listening', Working: 'Working', Question: 'Question', Sent: 'Sent' };
+  function makeWatch(name, theme, states, titleStyle) {
+    const cell = document.createElement('section'); cell.className = 'cell';
+    cell.innerHTML = `<h2>${name}</h2><div class="stage"><div class="watch"><canvas></canvas><div class="t" style="${titleStyle}"></div><div class="d"></div></div></div><div class="ctl"></div>`;
+    document.getElementById('row').appendChild(cell);
+    const cv = cell.querySelector('canvas'); cv.width = W * S; cv.height = H * S;
+    const sc = document.createElement('canvas'); sc.width = W * S; sc.height = H * S;
+    const ctx = cv.getContext('2d'), sctx = sc.getContext('2d');
+    const tEl = cell.querySelector('.t'), dEl = cell.querySelector('.d'), ctl = cell.querySelector('.ctl');
+    const k = { i: .5, clear: 0, q: 0, ok: 0, ring: 0 }, tgt = { i: .5, clear: 0, q: 0, ok: 0, ring: 0 };
+    let state = 'Listening', clock = 0, last = performance.now();
+
+    function setState(s) {
+      state = s; const cfg = states[s];
+      tgt.i = cfg.i; tgt.clear = s === 'Sent' ? 1 : 0; tgt.q = s === 'Question' ? 1 : 0; tgt.ok = s === 'Sent' ? 1 : 0; tgt.ring = s === 'Question' ? 1 : 0;
+      tEl.classList.add('fade'); dEl.classList.add('fade');
+      setTimeout(() => { tEl.textContent = TITLES[s]; dEl.textContent = theme.details[s]; tEl.classList.remove('fade'); dEl.classList.remove('fade'); }, 220);
+      ctl.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === s));
+    }
+    Object.keys(states).forEach(s => {
+      const b = document.createElement('button'); b.textContent = s; b.dataset.s = s; b.onclick = () => setState(s); ctl.appendChild(b);
+    });
+    (theme.extras || []).forEach(x => { const b = document.createElement('button'); b.className = 'strike'; b.textContent = x.label; b.onclick = x.fn; ctl.appendChild(b); });
+    if (theme.action) { const b = document.createElement('button'); b.className = 'strike'; b.textContent = theme.action; b.onclick = () => theme.strikeNow(); ctl.appendChild(b); }
+    tEl.textContent = TITLES.Listening; dEl.textContent = theme.details.Listening; setState('Listening');
+
+    function frame(now) {
+      const dt = Math.min(.05, (now - last) / 1000); last = now; clock += dt;
+      const e = 1 - Math.exp(-dt * 2.4);
+      for (const key in tgt) k[key] += (tgt[key] - k[key]) * e;
+      theme.update(dt, k, state);
+      sctx.setTransform(S, 0, 0, S, 0, 0); sctx.clearRect(0, 0, W, H); theme.scene(sctx, clock, k);
+
+      ctx.setTransform(S, 0, 0, S, 0, 0); ctx.clearRect(0, 0, W, H); ctx.drawImage(sc, 0, 0, W, H);
+      // bezel
+      ctx.save(); ctx.shadowColor = 'rgba(6,3,14,.5)'; ctx.shadowBlur = 16 * S; ctx.shadowOffsetY = 8 * S;
+      rr(ctx, 62, 30, 84, 112, 42); ctx.fillStyle = 'rgba(14,9,30,.30)'; ctx.fill(); ctx.restore();
+      // porthole view
+      ctx.save(); rr(ctx, 70, 38, 68, 96, 34); ctx.clip();
+      ctx.translate(104, 86); ctx.scale(1.05, 1.05); ctx.translate(-104, -86); ctx.drawImage(sc, 0, 0, W, H);
+      ctx.setTransform(S, 0, 0, S, 0, 0);
+      theme.pane(ctx, k);
+      const v = ctx.createRadialGradient(104, 86, 20, 104, 86, 62); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.22)');
+      ctx.fillStyle = v; ctx.fillRect(70, 38, 68, 96);
+      if (k.q > .01) {
+        ctx.globalAlpha = k.q; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = '800 44px -apple-system, system-ui, sans-serif'; ctx.fillStyle = theme.accent; ctx.shadowColor = theme.accent; ctx.shadowBlur = 14 * S;
+        ctx.fillText('?', 104, 88); ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+      }
+      if (k.ok > .01) {
+        const sc2 = .7 + .3 * smooth(k.ok); ctx.save(); ctx.globalAlpha = smooth(k.ok); ctx.translate(104, 86); ctx.scale(sc2, sc2);
+        ctx.fillStyle = theme.accent; ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#1c1430'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(-1.5, 5); ctx.lineTo(6.5, -5); ctx.stroke(); ctx.restore();
+      }
+      ctx.restore();
+      // rim
+      ctx.save(); rr(ctx, 62, 30, 84, 112, 42); ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1.2; ctx.stroke();
+      const r = theme.rim(k);
+      if (r) { ctx.shadowColor = `rgba(${r.color},${r.a})`; ctx.shadowBlur = 22 * S; ctx.strokeStyle = `rgba(${r.color},${clamp(r.a + .3)})`; ctx.lineWidth = 1.6; ctx.stroke(); }
+      if (k.ring > .01) {
+        const pulse = .72 + .28 * Math.sin(clock * 2.6);
+        ctx.shadowColor = theme.accent; ctx.shadowBlur = 22 * S * pulse; ctx.globalAlpha = k.ring * pulse; ctx.strokeStyle = theme.accent; ctx.lineWidth = 2; ctx.stroke();
+      }
+      ctx.restore();
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  const ROUNDED = 'font-family:ui-rounded,"SF Pro Rounded",system-ui,sans-serif';
+  makeWatch('Cloudy', cloudy(), CLOUDY_STATES, ROUNDED + ';font-weight:600');
+  makeWatch('Mid night', night(), NIGHT_STATES, 'font-family:"New York",ui-serif,Georgia,serif;font-weight:600');
+  makeWatch('Thunder', thunder(), THUNDER_STATES, 'font-weight:800');
+  makeWatch('Raining', rain(), RAIN_STATES, ROUNDED);
+})();
+</script>
+</body>
+</html>

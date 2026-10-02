@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import WatchClawKit
+import OnAirKit
 @testable import HostCore
 
 /// Plays an OpenAI-compatible server: records the request, answers with scripted content.
@@ -170,11 +170,11 @@ struct AgentSettingsTests {
 }
 
 /// A real local model. Opt-in, e.g.:
-///   WATCHCLAW_LOCAL_MODEL="http://127.0.0.1:11434 qwen3:4b" swift test --filter LocalModelEval
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["WATCHCLAW_LOCAL_MODEL"] != nil))
+///   ONAIR_LOCAL_MODEL="http://127.0.0.1:11434 qwen3:4b" swift test --filter LocalModelEval
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["ONAIR_LOCAL_MODEL"] != nil))
 struct LocalModelEvalTests {
     var backend: LocalLLMBackend {
-        let parts = ProcessInfo.processInfo.environment["WATCHCLAW_LOCAL_MODEL"]!.split(separator: " ").map(String.init)
+        let parts = ProcessInfo.processInfo.environment["ONAIR_LOCAL_MODEL"]!.split(separator: " ").map(String.init)
         return LocalLLMBackend(baseURL: URL(string: parts[0])!, model: parts[1])
     }
 
