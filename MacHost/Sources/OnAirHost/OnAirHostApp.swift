@@ -62,7 +62,9 @@ final class Host {
 
     init() {
         localSocket = LocalSocketServer(hub: hub, activity: activity)
-        _ = feed // build the engine now; it starts with the router
+        // The feed runs from launch, independent of pairing and the Keychain; it publishes
+        // through the router only once that exists.
+        feed.start(hub: hub, activity: activity)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.feed.stop() }
@@ -166,7 +168,6 @@ final class Host {
         }
         applyOpenClawSettings()
         router.start()
-        feed.start(hub: hub, activity: activity)
         pushNotifier.start()
         bluetooth.start()
         listening = Task {
