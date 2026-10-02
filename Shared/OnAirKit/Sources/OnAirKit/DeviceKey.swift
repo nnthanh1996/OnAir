@@ -1,17 +1,16 @@
 import CryptoKit
 import Foundation
 import Security
-import OnAirKit
 
 /// The watch's signing identity. In the Secure Enclave when the hardware has one (the private
 /// key never exists in app memory); a Keychain-held software key otherwise (e.g. Simulator).
-struct DeviceKey: Sendable {
-    let publicKey: P256.Signing.PublicKey
+public struct DeviceKey: Sendable {
+    public let publicKey: P256.Signing.PublicKey
     private let signer: @Sendable (Data) throws -> P256.Signing.ECDSASignature
 
-    var keyId: String { publicKey.keyId }
+    public var keyId: String { publicKey.keyId }
 
-    func seal(_ message: Message) throws -> Frame {
+    public func seal(_ message: Message) throws -> Frame {
         try Frame.seal(message, keyId: keyId, sign: signer)
     }
 
@@ -20,7 +19,7 @@ struct DeviceKey: Sendable {
     private enum Kind: UInt8 { case secureEnclave = 1, software = 2 }
     private static let service = "onair.device.key"
 
-    static func loadOrCreate() throws -> DeviceKey {
+    public static func loadOrCreate() throws -> DeviceKey {
         if let stored = try readKeychain() {
             return try restore(stored)
         }
@@ -82,11 +81,11 @@ struct DeviceKey: Sendable {
     }
 }
 
-enum DeviceKeyError: LocalizedError {
+public enum DeviceKeyError: LocalizedError {
     case corrupt
     case keychain(OSStatus)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .corrupt:
             "This watch's key is damaged. Delete OnAir from the watch and pair again."
