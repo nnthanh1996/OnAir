@@ -136,7 +136,7 @@ struct ContentView: View {
         case .connecting: "Reaching your Mac…"
         // A failed pairing with a new Mac says why, even while the old Mac is being retried.
         case .offline(let reason): model.banner ?? reason
-        case .connected: model.banner ?? (model.thinking || model.agentWorking ? nil : "Say “Ask OnAir” to Siri")
+        case .connected: model.banner ?? (model.thinking || model.agentWorking ? nil : "Say “Hey Siri, ask OnAir”")
         }
     }
 }

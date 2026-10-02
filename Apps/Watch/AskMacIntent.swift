@@ -35,8 +35,11 @@ struct OnAirShortcuts: AppShortcutsProvider {
             intent: AskMacIntent(),
             phrases: [
                 "Ask \(.applicationName)",
+                "Ask \(.applicationName) to do something",
                 "Ask my Mac with \(.applicationName)",
                 "Tell \(.applicationName)",
+                "Hey \(.applicationName)",
+                "Open a request in \(.applicationName)",
             ],
             shortTitle: "Ask Your Mac",
             systemImageName: "desktopcomputer"
