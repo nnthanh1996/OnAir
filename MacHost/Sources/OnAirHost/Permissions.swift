@@ -83,15 +83,15 @@ final class Permissions {
     @ObservationIgnored private let keychain: () -> KeychainAccess
     @ObservationIgnored private let unlockKeychain: () async -> Void
     @ObservationIgnored private let anyWatchConnected: () -> Bool
-    @ObservationIgnored private let fullDiskAccess: () -> Bool
-    @ObservationIgnored private let touchNotifications: () -> Void
+    @ObservationIgnored private let fullDiskAccess: @Sendable () -> Bool
+    @ObservationIgnored private let touchNotifications: @Sendable () -> Void
 
     /// `fullDiskAccess` and `touchNotifications` default to the real notification database;
     /// tests pass fakes so they never read it.
     init(keychain: @escaping () -> KeychainAccess, unlockKeychain: @escaping () async -> Void,
          anyWatchConnected: @escaping () -> Bool,
-         fullDiskAccess: @escaping () -> Bool = { NotificationReader().hasAccess() },
-         touchNotifications: @escaping () -> Void = { _ = try? NotificationReader().read(after: .max) }) {
+         fullDiskAccess: @escaping @Sendable () -> Bool = { NotificationReader().hasAccess() },
+         touchNotifications: @escaping @Sendable () -> Void = { _ = try? NotificationReader().read(after: .max) }) {
         self.keychain = keychain
         self.unlockKeychain = unlockKeychain
         self.anyWatchConnected = anyWatchConnected
@@ -114,8 +114,14 @@ final class Permissions {
         }
         statuses[.localNetwork] = anyWatchConnected() ? .allowed : .unknown("Shown once a watch connects")
         statuses[.music] = Self.musicStatus(ask: false)
-        statuses[.fullDiskAccess] = fullDiskAccess() ? .allowed : .denied
         signing = Self.currentSigning()
+        // Opening the notification database copies it, so never on the main actor; the row
+        // updates when the check finishes.
+        let check = fullDiskAccess
+        Task { [weak self] in
+            let allowed = await Task.detached { check() }.value
+            self?.statuses[.fullDiskAccess] = allowed ? .allowed : .denied
+        }
     }
 
     /// Asks macOS for `item` when it can still ask; otherwise opens its System Settings page.
@@ -130,7 +136,8 @@ final class Permissions {
         case (.fullDiskAccess, _):
             // Trying the database once makes macOS list OnAir under Full Disk Access, so the
             // user only has to flip its switch.
-            touchNotifications()
+            let touch = touchNotifications
+            await Task.detached { touch() }.value
             NSWorkspace.shared.open(item.settingsURL)
         default:
             NSWorkspace.shared.open(item.settingsURL)

@@ -126,7 +126,7 @@ struct RoleRoutingTests {
         let h = await Harness.paired(watch: true, phone: false)
         h.router.feedProvider = { .feed(version: 9, items: []) }
         h.watch.send(.sync)
-        _ = await eventually { h.watch.received.contains { if case .activity = $0 { true } else { false } } }
+        #expect(await eventually { h.watch.received.contains { if case .activity = $0 { true } else { false } } })
         #expect(!h.watch.received.contains(.feed(version: 9, items: [])))
     }
 
