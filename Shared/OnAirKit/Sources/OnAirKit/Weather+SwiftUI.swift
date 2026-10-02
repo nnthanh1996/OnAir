@@ -10,6 +10,9 @@ struct WeatherScene: View {
     let weather: WatchTheme.Weather
     let state: SkyState
     let windowed: Bool
+    /// The width the scene is drawn in before it is scaled to the view. The watch's 208 suits a
+    /// small screen; a wide Mac window passes more so clouds and sun keep their size, not stretch.
+    var logicalWidth = SceneFrame.logicalWidth
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -40,10 +43,10 @@ struct WeatherScene: View {
             Canvas { context, size in
                 guard size.width > 0 else { return }
                 // Draw in a 208-point-wide space so every effect looks the same at any size.
-                let scale = size.width / SceneFrame.logicalWidth
+                let scale = size.width / logicalWidth
                 var context = context
                 context.scaleBy(x: scale, y: scale)
-                let frame = SceneFrame(height: size.height / scale)
+                let frame = SceneFrame(width: logicalWidth, height: size.height / scale)
                 // Reduce Motion: one still, pleasant moment instead of motion and flashes.
                 let time = reduceMotion ? 40 : timeline.date.timeIntervalSinceReferenceDate
                 draw(context, frame, time, Look(state: state, animated: !reduceMotion))
@@ -56,8 +59,13 @@ struct WeatherScene: View {
 
 private struct SceneFrame {
     static let logicalWidth = 208.0
+    let width: Double
     let height: Double
-    var width: Double { Self.logicalWidth }
+
+    init(width: Double = logicalWidth, height: Double) {
+        self.width = width
+        self.height = height
+    }
     /// Vertical positions are written for a 248-point-tall watch and stretched to other shapes.
     var stretch: Double { height / 248 }
 }
@@ -140,7 +148,8 @@ private enum Cloudy {
         let x: Double, y: Double, scale: Double, speed: Double, alpha: Double
     }
 
-    private static let span = SceneFrame.logicalWidth + 260
+    /// Clouds are laid out across the watch's width; a wider scene stretches that layout and repeats it.
+    private static let baseSpan = SceneFrame.logicalWidth + 260
     private static let cycle = 44.0
     private static let puffs: [(Double, Double, Double, Double)] = [(-24, 5, 26, 16), (-2, -5, 32, 22), (24, 3, 27, 17), (0, 10, 44, 13)]
     private static let clouds: [Cloud] = {
@@ -150,7 +159,7 @@ private enum Cloudy {
         ]
         return layers.enumerated().flatMap { index, layer in
             (0..<layer.count).map { i in
-                Cloud(layer: index, x: Double(i) / Double(layer.count) * span + random.range(-30, 30),
+                Cloud(layer: index, x: Double(i) / Double(layer.count) * baseSpan + random.range(-30, 30),
                       y: random.range(layer.y.lowerBound, layer.y.upperBound),
                       scale: random.range(layer.scale.lowerBound, layer.scale.upperBound),
                       speed: random.range(layer.speed.lowerBound, layer.speed.upperBound), alpha: layer.alpha)
@@ -183,21 +192,25 @@ private enum Cloudy {
         // The sun itself sits behind the clouds, so they pass in front of it and it sets behind the bottom bank.
         blob(context, sunX, sunY, 40, 40, sun, 0.5)
         dot(context, sunX, sunY, 26, sun.opacity(0.95))
+        dot(context, sunX, sunY, 17, .white.opacity(0.75 * (1 - 0.6 * warmth)))
 
         let body = mix([238, 243, 250], [255, 206, 170], warmth * 0.8)
         let shade = mix([96, 110, 134], [150, 108, 122], warmth)
-        func draw(_ cloud: Cloud) {
-            let x = ((cloud.x + cloud.speed * 1.3 * time).truncatingRemainder(dividingBy: span) + span)
-                .truncatingRemainder(dividingBy: span) - 130
-            let y = (cloud.y + sin(time * 0.2 + cloud.x) * 2) * frame.stretch
-            let alpha = cloud.alpha * (1 - 0.5 * look.clear), s = cloud.scale
+        let span = frame.width + 260, copies = max(1, Int((frame.width / SceneFrame.logicalWidth).rounded()))
+        func draw(_ cloud: Cloud, _ copy: Int) {
+            let lane = Double(copy)
+            let x = ((cloud.x * span / baseSpan + lane * (span / Double(copies) + 41) + cloud.speed * 1.3 * time)
+                .truncatingRemainder(dividingBy: span) + span).truncatingRemainder(dividingBy: span) - 130
+            let y = (cloud.y + lane * 17 + sin(time * 0.2 + cloud.x) * 2) * frame.stretch
+            let alpha = cloud.alpha * (1 - 0.5 * look.clear), s = cloud.scale * (1 - 0.1 * lane)
             for (dx, dy, rx, ry) in puffs { blob(context, x + dx * s, y + dy * s, rx * s, ry * s, body, alpha * 0.9) }
             blob(context, x, y + 12 * s, 46 * s, 11 * s, shade, alpha * 0.5)
             let nearness = max(0, 1 - hypot(x - sunX, y - sunY) / 130)
             blob(context, x + (sunX > x ? 10 : -10) * s, y - 8 * s, 26 * s, 15 * s, sun, alpha * 0.6 * (0.25 + nearness))
         }
-        clouds.filter { $0.layer == 0 }.forEach(draw)
-        clouds.filter { $0.layer > 0 }.forEach(draw)
+        for layer in [0, 1, 2] {
+            for copy in 0..<copies { clouds.filter { $0.layer == layer }.forEach { draw($0, copy) } }
+        }
         blob(context, 110, frame.height + 4, 210, 62, mix([255, 255, 255], [255, 214, 176], warmth), 0.9)
         if dim < 1 {
             context.fill(Path(CGRect(x: 0, y: 0, width: frame.width, height: frame.height)),

@@ -48,26 +48,77 @@ struct MainWindow: View {
     @Bindable var state: MainWindowState
     let policy: WindowPolicy
 
+    private static let style = SkyStyle(theme: .cloudy, state: .listening)
+
     var body: some View {
         ZStack {
-            SkyBackdrop(SkyStyle(theme: .cloudy, state: .listening))
-            NavigationSplitView {
-                List(Pane.allCases, selection: $state.pane) { pane in
-                    Label(pane.title, systemImage: pane.symbol).tag(pane)
+            // Drawn wider than the watch's 208 pt so clouds and sun keep their size on a big window.
+            SkyBackdrop(Self.style, sceneWidth: 420).ignoresSafeArea()
+            // Lifts the overcast so the glass reads light and the sun shows between the clouds.
+            LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.2)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            HStack(spacing: 0) {
+                sidebar
+                    .frame(width: 224)
+                    .padding(12)
+                VStack(spacing: 4) {
+                    Text((state.pane ?? .approvals).title)
+                        .font(.system(size: 30, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.09, green: 0.15, blue: 0.24))
+                        .padding(.top, 28)
+                    detail
+                        .scrollContentBackground(.hidden)
                 }
-                .scrollContentBackground(.hidden)
-                .safeAreaInset(edge: .bottom) { statusChip }
-                .background(.ultraThinMaterial)
-                .navigationSplitViewColumnWidth(210)
-            } detail: {
-                detail
-                    .scrollContentBackground(.hidden)
-                    .navigationTitle((state.pane ?? .approvals).title)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .environment(\.skyStyle, Self.style)
+        .frame(minWidth: 760, minHeight: 520)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .toolbar(removing: .title)
         .onAppear { policy.windowDidAppear() }
         .onDisappear { policy.windowDidClose() }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: "airplane").font(.title3.weight(.semibold))
+                Text("OnAir").font(.system(.title3, design: .rounded, weight: .bold))
+            }
+            .foregroundStyle(Color(red: 0.12, green: 0.2, blue: 0.31))
+            .padding(.horizontal, 12)
+            .padding(.top, 44)
+            .padding(.bottom, 14)
+            ForEach(Pane.allCases) { pane in
+                let selected = state.pane == pane
+                Button { state.pane = pane } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: pane.symbol).frame(width: 22)
+                        Text(pane.title).font(.system(.body, design: .rounded, weight: selected ? .semibold : .medium))
+                        Spacer()
+                        if pane == .approvals, !host.hub.pending.isEmpty {
+                            Text("\(host.hub.pending.count)")
+                                .font(.system(.caption, design: .rounded, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(.red, in: .capsule)
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .contentShape(.rect(cornerRadius: 14))
+                    .background(selected ? Color.white.opacity(0.42) : .clear, in: .rect(cornerRadius: 14))
+                    .overlay { if selected { RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.7)) } }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color(red: 0.12, green: 0.2, blue: 0.31).opacity(selected ? 1 : 0.8))
+            }
+            Spacer()
+            statusChip
+        }
+        .padding(12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .skyGlass(in: .rect(cornerRadius: 26))
     }
 
     @ViewBuilder
@@ -85,12 +136,11 @@ struct MainWindow: View {
         return HStack(spacing: 6) {
             Circle().fill(connected.isEmpty ? Color.gray : Color.green).frame(width: 7, height: 7)
             Text(ConnectionSummary.chip(connected: connected, role: host.registry.role(for:)))
-                .font(.caption)
+                .font(.system(.caption, design: .rounded, weight: .medium))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.regularMaterial, in: .capsule)
-        .padding(12)
+        .skyGlass(in: .capsule)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
@@ -113,14 +163,51 @@ struct PreferencesCommand: View {
     }
 }
 
-/// A rounded pane of glass for content on the sky.
+/// A rounded pane of cabin glass for content on the sky.
 struct GlassCard<Content: View>: View {
+    var padding: CGFloat = 14
+    var radius: CGFloat = 22
     @ViewBuilder let content: Content
 
     var body: some View {
         content
-            .padding(14)
+            .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.regularMaterial, in: .rect(cornerRadius: 14))
+            .skyGlass(in: .rect(cornerRadius: radius))
+    }
+}
+
+/// A quiet empty state: a glyph on a glass disc, a rounded title and a line of help.
+struct EmptyGlass: View {
+    let title: String
+    let symbol: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 30, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(width: 72, height: 72)
+                .skyGlass(in: .circle)
+            Text(title).font(.system(.title2, design: .rounded, weight: .semibold))
+            Text(message)
+                .font(.system(.callout, design: .rounded))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    /// Light, clear glass for the Mac: the sky's own glass tint is a deep blue that turns grey on
+    /// a wide window, so panes here are tinted white and let the sky show through.
+    func skyGlass<S: InsettableShape>(in shape: S) -> some View {
+        glassEffect(.clear.tint(.white.opacity(0.22)), in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.45), lineWidth: 1))
     }
 }

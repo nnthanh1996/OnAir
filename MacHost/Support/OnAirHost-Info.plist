@@ -20,7 +20,9 @@
 	<key>CFBundleIconFile</key>
 	<string>OnAirHost</string>
 	<key>CFBundleName</key>
-	<string>OnAir Host</string>
+	<string>OnAir</string>
+	<key>CFBundleDisplayName</key>
+	<string>OnAir</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>OnAir controls apps like Music when you approve a request on your Apple Watch.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>

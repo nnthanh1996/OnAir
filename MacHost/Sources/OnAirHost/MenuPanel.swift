@@ -154,6 +154,7 @@ struct DevicesList: View {
                     Spacer()
                     if !compact {
                         Button("Remove", role: .destructive) { host.revoke(device) }
+                            .buttonStyle(.glass)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -208,7 +209,7 @@ struct HostPairingCard: View {
         } label: {
             Label("Pair a device…", systemImage: "plus.circle.fill").frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.glassProminent)
         .tint(.orange)
         .controlSize(.large)
     }

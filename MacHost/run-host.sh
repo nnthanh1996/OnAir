@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds OnAir Host as a real app bundle and (re)launches it.
+# Builds OnAir as a real app bundle, installs it in /Applications and (re)launches it.
 #
 # Why a bundle: macOS attributes privacy access (Bluetooth, local network, Apple Events) to
 # the app that launched a bare executable, so `swift run` can crash on Bluetooth depending
@@ -8,7 +8,7 @@ set -e
 cd "$(dirname "$0")"
 swift build --product OnAirHost
 BIN="$(swift build --show-bin-path)"
-APP="$BIN/OnAir Host.app"
+APP="$BIN/OnAir.app"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN/OnAirHost" "$APP/Contents/MacOS/OnAirHost"
 cp Support/OnAirHost-Info.plist "$APP/Contents/Info.plist"
@@ -27,5 +27,9 @@ fi
 codesign --force --sign "$IDENTITY" "$APP"
 pkill -x OnAirHost 2>/dev/null || true
 sleep 1
-open "$APP"
-echo "Started $APP"
+# Installed like any app: the copy in /Applications is the one that runs (and that Open at login uses).
+DEST="/Applications/OnAir.app"
+rm -rf "$DEST" "/Applications/OnAir Host.app"
+ditto "$APP" "$DEST"
+open "$DEST"
+echo "Installed and started $DEST"

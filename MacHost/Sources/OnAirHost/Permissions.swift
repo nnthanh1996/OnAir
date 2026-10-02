@@ -134,11 +134,13 @@ final class Permissions {
             // Blocks while the consent dialog is up, so off the main actor.
             _ = await Task.detached { Self.musicStatus(ask: true) }.value
         case (.fullDiskAccess, _):
-            // Trying the database once makes macOS list OnAir under Full Disk Access, so the
-            // user only has to flip its switch.
+            // Trying the database once usually makes macOS list OnAir under Full Disk Access.
+            // It doesn't always, so also reveal the app: the user can drag it into the list
+            // or add it with the + button.
             let touch = touchNotifications
             await Task.detached { touch() }.value
             NSWorkspace.shared.open(item.settingsURL)
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         default:
             NSWorkspace.shared.open(item.settingsURL)
         }

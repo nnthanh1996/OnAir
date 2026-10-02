@@ -42,12 +42,15 @@ extension Sky {
 public struct SkyBackdrop: View {
     let style: SkyStyle
     let cloudDepth: Double
+    let sceneWidth: Double
 
     /// `cloudDepth` scales how much of the screen the cloud bank takes: 1 on a phone, less on a
-    /// small screen where the text has to stay clear of it.
-    public init(_ style: SkyStyle, cloudDepth: Double = 1) {
+    /// small screen where the text has to stay clear of it. `sceneWidth` is how wide the weather
+    /// is drawn before scaling to the view: leave it on a watch or phone, raise it on a wide Mac window.
+    public init(_ style: SkyStyle, cloudDepth: Double = 1, sceneWidth: Double = 208) {
         self.style = style
         self.cloudDepth = cloudDepth
+        self.sceneWidth = sceneWidth
     }
 
     public var body: some View {
@@ -58,7 +61,7 @@ public struct SkyBackdrop: View {
                 RadialGradient(colors: [sky.horizon.color.opacity(0.6), .clear], center: UnitPoint(x: 0.5, y: 1),
                                startRadius: 0, endRadius: proxy.size.height * 0.75)
                 if let weather = sky.weather {
-                    WeatherScene(weather: weather, state: sky.state, windowed: false)
+                    WeatherScene(weather: weather, state: sky.state, windowed: false, logicalWidth: sceneWidth)
                 } else {
                     switch sky.scene {
                     case .clouds:

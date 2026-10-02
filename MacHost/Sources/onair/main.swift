@@ -54,7 +54,7 @@ if args[0] == "activity" {
     do {
         ack = try await LocalSocketClient.report(report)
     } catch {
-        fail("onair: cannot reach OnAir Host at \(LocalSocket.defaultPath). Is it running? (\(error))")
+        fail("onair: cannot reach OnAir at \(LocalSocket.defaultPath). Is it running? (\(error))")
     }
     guard ack.ok else { fail("onair: \(ack.message ?? "report rejected")") }
     exit(0)
@@ -85,7 +85,7 @@ let response: AskResponse
 do {
     response = try await LocalSocketClient.ask(request)
 } catch {
-    fail("onair: cannot reach OnAir Host at \(LocalSocket.defaultPath). Is it running? (\(error))")
+    fail("onair: cannot reach OnAir at \(LocalSocket.defaultPath). Is it running? (\(error))")
 }
 
 switch response.status {

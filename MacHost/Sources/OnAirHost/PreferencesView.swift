@@ -4,6 +4,11 @@ import OnAirKit
 import SwiftUI
 
 /// OnAir's preferences: one scrolling form.
+private extension View {
+    /// Glass rows for a Form section, so the sky shows through instead of grey slabs.
+    func glassRows() -> some View { listRowBackground(Color.white.opacity(0.32)) }
+}
+
 struct PreferencesView: View {
     let host: Host
 
@@ -20,6 +25,9 @@ struct PreferencesView: View {
             AboutSection(host: host)
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: 620)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -43,10 +51,11 @@ private struct ListenToSection: View {
                 }
             }
         } header: {
-            Text("Listen to")
+            Text("Listen to").foregroundStyle(Color(red: 0.09, green: 0.15, blue: 0.24))
         } footer: {
             Text("Approvals always come through. Terminal and Claude Code are on by default.")
         }
+        .glassRows()
         if settings.macAppsEnabled {
             let apps = PreferencesRules.appList(
                 seen: host.feed.seenBundleIDs, disabled: settings.disabledApps,
@@ -66,8 +75,9 @@ private struct ListenToSection: View {
                     }
                 }
             } header: {
-                Text("Mac apps")
+                Text("Mac apps").foregroundStyle(Color(red: 0.09, green: 0.15, blue: 0.24))
             }
+            .glassRows()
         }
     }
 }
@@ -113,8 +123,9 @@ private struct SmartRankingSection: View {
                                                 problem: learner.lastProblem))
                 .font(.caption).foregroundStyle(.secondary)
         } header: {
-            Text("Smart ranking")
+            Text("Smart ranking").foregroundStyle(Color(red: 0.09, green: 0.15, blue: 0.24))
         }
+        .glassRows()
     }
 }
 
@@ -132,10 +143,11 @@ private struct GeneralSection: View {
             }
             Toggle("Keep running in the menu bar", isOn: $settings.keepInMenuBar)
         } header: {
-            Text("General")
+            Text("General").foregroundStyle(Color(red: 0.09, green: 0.15, blue: 0.24))
         } footer: {
             Text("When off, closing this window quits OnAir.")
         }
+        .glassRows()
         .onAppear { openAtLogin = LoginItem.isEnabled }
     }
 
