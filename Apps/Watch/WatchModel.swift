@@ -154,7 +154,8 @@ final class WatchModel {
                 publicKey: key.publicKey.x963Representation,
                 deviceName: WKInterfaceDevice.current().name,
                 pairingToken: info.token,
-                apnsToken: pushToken
+                apnsToken: pushToken,
+                role: .watch
             )))
             switch try open(await link.receive(), from: try info.macKey()) {
             case .registered:

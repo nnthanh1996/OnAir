@@ -72,7 +72,7 @@ public enum CloseReason: String, Codable, Sendable {
 /// Every message either side can send. Either side may send at any time (full duplex).
 public enum Message: Codable, Sendable, Equatable {
     // Watch → Mac
-    case register(publicKey: Data, deviceName: String, pairingToken: String, apnsToken: Data?)
+    case register(publicKey: Data, deviceName: String, pairingToken: String, apnsToken: Data?, role: DeviceRole?)
     case ask(id: UUID, text: String)
     case choose(promptId: UUID, optionId: String)
     case sync
@@ -80,6 +80,10 @@ public enum Message: Codable, Sendable, Equatable {
     case pushToken(Data)
     /// The user unpaired this watch: the Mac forgets it and closes the session.
     case unpair
+    /// Phone → Mac: feedback on a feed item.
+    case feedback(itemId: String, signal: FeedSignal)
+    /// Phone → Mac: "give me a one-time code so my watch can pair".
+    case watchCodeRequest
 
     // Mac → Watch
     case registered
@@ -90,4 +94,17 @@ public enum Message: Codable, Sendable, Equatable {
     case activity(working: Bool, app: SourceApp?)
     case result(ok: Bool, message: String)
     case error(code: String, message: String)
+
+    // Mac → Phone
+    /// The whole feed, highest priority first (a full snapshot, at most 50 items).
+    case feed(version: Int, items: [FeedItem])
+    case watchCode(token: String, expiresAt: Date)
+}
+
+extension Message {
+    /// The role a `register` declares; devices that predate roles are watches.
+    public var registerRole: DeviceRole? {
+        guard case .register(_, _, _, _, let role) = self else { return nil }
+        return role ?? .watch
+    }
 }

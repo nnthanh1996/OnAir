@@ -199,7 +199,7 @@ public final class SessionRouter {
     }
 
     private func register(_ envelope: Envelope, key: P256.Signing.PublicKey, session: Session) async {
-        guard case .register(_, let rawName, let token, let apnsToken) = envelope.message else { return }
+        guard case .register(_, let rawName, let token, let apnsToken, _) = envelope.message else { return }
         guard pairing.consume(token) else { return close(session, code: "pairing", message: "Pairing code invalid or expired") }
         let name = String(rawName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
 

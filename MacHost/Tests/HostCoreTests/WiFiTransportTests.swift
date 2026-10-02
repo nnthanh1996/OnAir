@@ -31,7 +31,7 @@ final class TestDevice: Sendable {
 
     func register(token: String) async throws {
         try await send(.register(publicKey: key.publicKey.x963Representation, deviceName: "Test Watch",
-                                 pairingToken: token, apnsToken: nil))
+                                 pairingToken: token, apnsToken: nil, role: nil))
     }
 }
 
