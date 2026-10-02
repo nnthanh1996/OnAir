@@ -76,7 +76,7 @@ struct MainWindow: View {
         case .approvals: ApprovalsView(host: host)
         case .devices: DevicesView(host: host)
         case .activity: ActivityView(host: host)
-        case .preferences: PreferencesPlaceholder(host: host)
+        case .preferences: PreferencesView(host: host)
         }
     }
 
@@ -110,32 +110,6 @@ struct PreferencesCommand: View {
             }
             .keyboardShortcut(KeyEquivalent(key), modifiers: .command)
         }
-    }
-}
-
-/// Stand-in for the Preferences form: the existing settings sections as tabs, plus the menu-bar
-/// switch the window policy reads.
-private struct PreferencesPlaceholder: View {
-    let host: Host
-
-    var body: some View {
-        @Bindable var settings = host.feedSettings
-        TabView {
-            Form {
-                Section {
-                    Toggle("Keep running in the menu bar", isOn: $settings.keepInMenuBar)
-                } footer: {
-                    Text("When off, closing this window quits OnAir.")
-                }
-            }
-            .tabItem { Text("General") }
-            ForEach(SettingsSection.allCases.filter { $0 != .watches }) { section in
-                SettingsSectionContent(host: host, section: section)
-                    .tabItem { Text(section.title) }
-            }
-        }
-        .formStyle(.grouped)
-        .padding()
     }
 }
 

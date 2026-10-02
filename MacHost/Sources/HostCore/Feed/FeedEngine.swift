@@ -21,6 +21,9 @@ public final class FeedEngine {
     public private(set) var items: [FeedItem] = []
     public private(set) var readerProblem: NotificationReader.Failure?
     public private(set) var version: Int = 0
+    /// Bundle ids of every Mac app that has sent a notification since OnAir started, counting
+    /// those switched off in Preferences (their events never reach `items`).
+    public private(set) var seenBundleIDs: Set<String> = []
 
     /// "Rules only" | "Using Apple on-device model" | "Model unavailable". Computed so it follows
     /// the settings toggle without waiting for the next ingest.
@@ -234,6 +237,9 @@ public final class FeedEngine {
 
     /// Filters, dedupes, ranks and merges `events`. Also what the poller and subscriptions call.
     public func ingest(_ events: [ActivityEvent]) async {
+        for id in events.lazy.filter({ $0.source == .macApp }).compactMap(\.bundleID) where !seenBundleIDs.contains(id) {
+            seenBundleIDs.insert(id)
+        }
         var seen = Set(ranked.map(\.event.id))
         var fresh: [ActivityEvent] = []
         for e in events where settings.isEnabled(e) && !seen.contains(e.id) {

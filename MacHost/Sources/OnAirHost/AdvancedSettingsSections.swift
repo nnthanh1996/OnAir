@@ -1,65 +1,16 @@
 import AppKit
 import HostCore
-import SwiftUI
 import OnAirKit
+import SwiftUI
 
-/// The sections of OnAir's settings. They show as tabs in the main window's Preferences pane
-/// until the Preferences form replaces them.
-enum SettingsSection: String, CaseIterable, Identifiable {
-    case watches, voice, openClaw, notifications, permissions, about
-    var id: Self { self }
+// The Voice, OpenClaw, wake-up key, Permissions and About sections of the Preferences form.
+// Each is a group of `Section`s that lives inside PreferencesView's one grouped Form.
 
-    var title: String {
-        switch self {
-        case .watches: "Watches"
-        case .voice: "Voice Requests"
-        case .openClaw: "OpenClaw"
-        case .notifications: "Notifications"
-        case .permissions: "Permissions"
-        case .about: "About"
-        }
-    }
-}
-
-/// One settings section's content.
-struct SettingsSectionContent: View {
-    let host: Host
-    let section: SettingsSection
-
-    var body: some View {
-        switch section {
-        case .watches: WatchesPane(host: host)
-        case .voice: VoicePane(settings: host.agentSettings)
-        case .openClaw: OpenClawPane(host: host)
-        case .notifications: NotificationsPane(host: host, settings: host.pushSettings)
-        case .permissions: PermissionsPane(permissions: host.permissions)
-        case .about: AboutPane(host: host)
-        }
-    }
-}
-
-private struct WatchesPane: View {
-    let host: Host
-
-    var body: some View {
-        Form {
-            Section("Paired watches") {
-                DevicesList(host: host)
-            }
-            Section {
-                HostPairingCard(host: host)
-            } footer: {
-                Text("Scan the code with OnAir on your iPhone, then approve the watch here on the Mac.")
-            }
-        }
-    }
-}
-
-private struct VoicePane: View {
+struct VoiceSection: View {
     @Bindable var settings: AgentSettings
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 Picker("Model", selection: $settings.kind) {
                     Text("Apple Intelligence (on this Mac)").tag(AgentSettings.Kind.appleIntelligence)
@@ -95,13 +46,13 @@ private struct VoicePane: View {
     }
 }
 
-private struct OpenClawPane: View {
+struct OpenClawSection: View {
     let host: Host
     @State private var tokenDraft = ""
 
     var body: some View {
         @Bindable var settings = host.openClawSettings
-        Form {
+        Group {
             Section {
                 Toggle("Send OpenClaw approvals to the watch", isOn: $settings.enabled)
                     .onChange(of: settings.enabled) { host.applyOpenClawSettings() }
@@ -153,13 +104,13 @@ private struct OpenClawPane: View {
     }
 }
 
-private struct NotificationsPane: View {
+struct WakeUpKeySection: View {
     let host: Host
     @Bindable var settings: PushSettings
     @State private var importError: String?
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 LabeledContent("Questions while OnAir is open") {
                     Text("Always on").foregroundStyle(.secondary)
@@ -208,11 +159,11 @@ private struct NotificationsPane: View {
     }
 }
 
-private struct AboutPane: View {
+struct AboutSection: View {
     let host: Host
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 HStack(spacing: 14) {
                     AppIconView(size: 64)
@@ -236,12 +187,12 @@ private struct AboutPane: View {
     }
 }
 
-private struct PermissionsPane: View {
+struct PermissionsSection: View {
     let permissions: Permissions
     @State private var busy = false
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 LabeledContent("Remembered after updates") {
                     Label(signing.text, systemImage: "circle.fill")
@@ -338,7 +289,7 @@ private struct PermissionsPane: View {
 }
 
 /// A colored dot followed by the label's title.
-private struct StatusDotLabelStyle: LabelStyle {
+struct StatusDotLabelStyle: LabelStyle {
     let color: Color
 
     func makeBody(configuration: Configuration) -> some View {
