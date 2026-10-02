@@ -68,6 +68,12 @@ final class WatchModel {
     /// Told whenever the snapshot for the iPhone app changes (pairing, connection, questions).
     @ObservationIgnored var onSnapshotChange: ((WatchSnapshot) -> Void)?
     @ObservationIgnored private var link: (any DeviceLink)?
+    /// A Mac this watch unpaired from while it couldn't reach it. It's told the next time it can
+    /// be reached, so it stops listing (and trusting) this watch too.
+    @ObservationIgnored private var pendingUnpair: PairedMac? {
+        didSet { UserDefaults.standard.set(pendingUnpair.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.pendingUnpairKey) }
+    }
+    @ObservationIgnored private var unpairDelivery: Task<Void, Never>?
     /// A Wi‑Fi link found while running on Bluetooth; the next session adopts it.
     @ObservationIgnored private var upgrade: WiFiLink?
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -83,6 +89,7 @@ final class WatchModel {
     @ObservationIgnored private var pushToken: Data?
 
     private static let macDefaultsKey = "pairedMac"
+    private static let pendingUnpairKey = "pendingUnpair"
 
     /// This watch's state for the iPhone app.
     var snapshot: WatchSnapshot {
@@ -108,6 +115,8 @@ final class WatchModel {
 
     init() {
         mac = UserDefaults.standard.data(forKey: Self.macDefaultsKey)
+            .flatMap { try? JSONDecoder().decode(PairedMac.self, from: $0) }
+        pendingUnpair = UserDefaults.standard.data(forKey: Self.pendingUnpairKey)
             .flatMap { try? JSONDecoder().decode(PairedMac.self, from: $0) }
         status = mac == nil ? .unpaired : .offline("Not connected")
     }
@@ -152,6 +161,8 @@ final class WatchModel {
                 let mac = PairedMac(hosts: info.hosts, port: info.port, macPublicKey: info.macPublicKey)
                 UserDefaults.standard.set(try JSONEncoder().encode(mac), forKey: Self.macDefaultsKey)
                 self.mac = mac
+                // Paired with that Mac again: telling it about the earlier unpair would undo this.
+                if pendingUnpair?.macPublicKey == mac.macPublicKey { cancelPendingUnpair() }
                 show("Paired") // clears itself; the status line is enough afterwards
                 // The app may have become active while we waited for approval and started a
                 // loop for the previous Mac; replace it with one for this Mac.
@@ -180,6 +191,7 @@ final class WatchModel {
 
     /// Keeps a connection to the paired Mac, reconnecting with backoff, until `disconnect()`.
     func connect() {
+        deliverPendingUnpair() // the app is running again: a good moment to try
         // Not while pairing: a loop for the previously paired Mac would fail against the new
         // one and overwrite the pairing status. Pairing reconnects itself when it finishes.
         guard status != .pairing, let mac else { return }
@@ -309,14 +321,48 @@ final class WatchModel {
     }
 
     /// The iPhone app asks this watch to unpair from the Mac with `fingerprint` (the one it was
-    /// showing). The Mac is told first when reachable, so it stops trusting this watch too;
-    /// otherwise it keeps listing it until removed there. A request for a Mac this watch has
-    /// since replaced is ignored.
+    /// showing). The Mac is told too, so it stops listing and trusting this watch: right away
+    /// when connected, otherwise as soon as it can be reached. A request for a Mac this watch
+    /// has since replaced is ignored.
     func unpair(fingerprint: String) async {
         guard let mac, (try? mac.key().keyId.prefix(8)).map(String.init) == fingerprint else { return }
-        if case .connected = status { try? await send(.unpair) }
+        var told = false
+        if case .connected = status { told = (try? await send(.unpair)) != nil }
         disconnect()
         forgetMac(banner: nil)
+        if !told {
+            pendingUnpair = mac
+            deliverPendingUnpair()
+        }
+    }
+
+    /// Tells the Mac from an earlier unpair, if any, over a short connection of its own. Kept
+    /// for a later try when the Mac can't be reached (asleep, away, Wi‑Fi off).
+    private func deliverPendingUnpair() {
+        guard let pending = pendingUnpair, unpairDelivery == nil else { return }
+        unpairDelivery = Task { [weak self] in
+            defer { self?.unpairDelivery = nil }
+            guard let self, let macKey = try? pending.key(),
+                  let link = try? await self.reach(pending.hosts, port: pending.port, pinning: macKey)
+            else { return }
+            defer { link.close() }
+            do {
+                try await link.send(key().seal(.unpair))
+                // The Mac closes the connection once it has removed this watch; wait for that
+                // (briefly) so the frame isn't cut off by closing first.
+                try? await withDeadline(.seconds(5), closing: link) { _ = try await link.receive() }
+                guard self.pendingUnpair == pending else { return } // re-paired meanwhile
+                self.pendingUnpair = nil
+            } catch {
+                // Not sent: try again next time.
+            }
+        }
+    }
+
+    private func cancelPendingUnpair() {
+        unpairDelivery?.cancel()
+        unpairDelivery = nil
+        pendingUnpair = nil
     }
 
     /// Drops the pairing (the Mac no longer honors it, or the user unpaired); the user pairs

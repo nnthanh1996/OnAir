@@ -82,7 +82,19 @@ struct DeviceKey: Sendable {
     }
 }
 
-enum DeviceKeyError: Error {
+enum DeviceKeyError: LocalizedError {
     case corrupt
     case keychain(OSStatus)
+
+    var errorDescription: String? {
+        switch self {
+        case .corrupt:
+            "This watch's key is damaged. Delete OnAir from the watch and pair again."
+        case .keychain(errSecMissingEntitlement):
+            // A build installed with code signing turned off can't use the Keychain.
+            "This copy of OnAir can't use the Keychain. Reinstall it from Xcode with signing on."
+        case .keychain(let status):
+            "This watch couldn't use its Keychain (error \(status))."
+        }
+    }
 }
