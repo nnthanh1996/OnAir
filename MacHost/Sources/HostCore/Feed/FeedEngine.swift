@@ -276,7 +276,7 @@ public final class FeedEngine {
         batch.removeAll { present.contains($0.event.id) }
         guard !batch.isEmpty else { return }
 
-        ranked = Array(Self.ordered(ranked + batch).prefix(Self.memoryLimit))
+        ranked = Array(Self.ordered(Self.capUrgent(ranked + batch)).prefix(Self.memoryLimit))
         let kept = Set(ranked.map(\.event.id))
         eventApps = eventApps.filter { kept.contains($0.key) }
         Self.log.debug("ingested \(batch.count, privacy: .public) items, holding \(self.ranked.count, privacy: .public)")
@@ -294,6 +294,23 @@ public final class FeedEngine {
         ranked.removeAll { $0.event.id == id }
         eventApps[id] = nil
         changed()
+    }
+
+    /// The one global URGENT cap: whatever the rules, the model and the learner decided, at most
+    /// `ModelStage.urgentCap` non-approval items stay URGENT (highest score first, then newest,
+    /// then id); the rest drop to HIGH. Approvals always keep URGENT.
+    static func capUrgent(_ items: [RankedItem]) -> [RankedItem] {
+        let urgent = items.indices.filter { items[$0].bucket == .urgent && items[$0].event.kind != .approval }
+        guard urgent.count > ModelStage.urgentCap else { return items }
+        let keep = Set(urgent.sorted {
+            let a = items[$0], b = items[$1]
+            if a.score != b.score { return a.score > b.score }
+            if a.event.date != b.event.date { return a.event.date > b.event.date }
+            return a.event.id < b.event.id
+        }.prefix(ModelStage.urgentCap))
+        var result = items
+        for i in urgent where !keep.contains(i) { result[i].bucket = .high }
+        return result
     }
 
     /// Bucket first, then newest first; score and id break ties so the order is stable.

@@ -38,6 +38,34 @@ struct FeedEngineTests {
         return condition()
     }
 
+    // MARK: - Global URGENT cap
+
+    func urgentEvent(_ id: String, minutesOld: Double = 0, app: String = "com.apple.MobileSMS") -> ActivityEvent {
+        ActivityEvent(id: id, source: .macApp, kind: .notification, bundleID: app, appName: nil, sender: nil,
+                      title: "urgent", body: "body", date: Date.now.addingTimeInterval(-minutesOld * 60), grouped: 1)
+    }
+    @Test func urgentCapHoldsAcrossTheFeedAndSparesApprovals() async {
+        let (e, _, _) = engine()
+        // Rules alone score Messages 60 + keyword 25 = 85 (urgent); older ones score a bit lower.
+        await e.ingest((0..<5).map { urgentEvent("m\($0)", minutesOld: Double($0)) })
+        await e.ingest([ev("ap1", .terminal, kind: .approval), ev("ap2", .claudeCode, kind: .approval)])
+        await e.ingest([urgentEvent("late", minutesOld: 20)])
+        let urgent = e.items.filter { $0.bucket == .urgent }
+        #expect(urgent.filter { $0.id.hasPrefix("ap") }.count == 2)
+        #expect(Set(urgent.filter { !$0.id.hasPrefix("ap") }.map(\.id)) == ["m0", "m1", "m2"])
+        #expect(e.items.first { $0.id == "m3" }?.bucket == .high && e.items.first { $0.id == "late" }?.bucket == .high)
+    }
+    @Test func learnerPlusOneCannotPushAFourthIntoUrgent() async {
+        let (e, _, l) = engine()
+        for _ in 0..<8 { l.record(key: Learner.key(bundleID: "com.apple.mail", source: "macApp", sender: nil), signal: .important) }
+        await e.ingest((0..<3).map { urgentEvent("m\($0)", minutesOld: Double($0)) })
+        // Mail 45 + keyword 25 = 70 (high); the learned +1 would make it urgent.
+        await e.ingest([urgentEvent("mail", app: "com.apple.mail")])
+        let urgent = e.items.filter { $0.bucket == .urgent }.map(\.id)
+        #expect(urgent.count == 3)
+        #expect(e.items.first { $0.id == "mail" }?.bucket == .high)
+    }
+
     // MARK: - Brief tests
 
     @Test func ranksAndOrdersUrgentFirstAndDedupes() async {
