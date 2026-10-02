@@ -14,6 +14,27 @@ struct WeatherScene: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        Group {
+            switch weather {
+            case .cloudy: scene(Cloudy.draw)
+            case .night: scene(Night.draw)
+            case .thunder: scene(Thunder.draw)
+            case .rain:
+                // The fine mist on the glass never moves, so it is drawn once, between the sky behind
+                // the pane and the drops that land and slide over it (more of them on a whole screen).
+                let density = windowed ? 1.0 : 2.2
+                ZStack {
+                    scene(Rain.draw)
+                    RainGlass().opacity(Rain.glassOpacity(Look(state: state, animated: !reduceMotion)))
+                    scene { Rain.drops($0, $1, $2, $3, density: density) }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func scene(_ draw: @escaping (GraphicsContext, SceneFrame, Double, Look) -> Void) -> some View {
         // 30 fps is plenty for soft light and slow drift, and kinder to the watch's battery.
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
             Canvas { context, size in
@@ -25,19 +46,9 @@ struct WeatherScene: View {
                 let frame = SceneFrame(height: size.height / scale)
                 // Reduce Motion: one still, pleasant moment instead of motion and flashes.
                 let time = reduceMotion ? 40 : timeline.date.timeIntervalSinceReferenceDate
-                let look = Look(state: state, animated: !reduceMotion)
-                switch weather {
-                case .cloudy: Cloudy.draw(context, frame, time, look)
-                case .night: Night.draw(context, frame, time, look)
-                case .thunder: Thunder.draw(context, frame, time, look)
-                case .rain:
-                    Rain.draw(context, frame, time, look)
-                    if windowed { Rain.drops(context, frame, time, look) }
-                }
+                draw(context, frame, time, Look(state: state, animated: !reduceMotion))
             }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -341,22 +352,27 @@ private enum Thunder {
 
 // MARK: - Rain
 
-/// Rain in three depths, ripples on the mist, and (in the porthole) drops that gather on the
-/// glass and slide down it.
+/// Rain seen through a window: a blurred grey-green world with warm lights, a faint far rain,
+/// beads of water stuck to the glass (`RainGlass`) and, in the porthole, drops that gather and
+/// slide down it leaving a wet trail.
 private enum Rain {
     private struct Layer { let count: Int, speed: Double, length: Double, alpha: Double, width: Double, seed: Int }
-    private static let layers = [Layer(count: 46, speed: 95, length: 8, alpha: 0.22, width: 0.7, seed: 1),
-                                 Layer(count: 30, speed: 175, length: 15, alpha: 0.38, width: 1.1, seed: 2),
-                                 Layer(count: 14, speed: 310, length: 26, alpha: 0.55, width: 1.6, seed: 3)]
-    private static let ripples = 10
-    private static let dropSlots = 9
+    private static let layers = [Layer(count: 16, speed: 120, length: 7, alpha: 0.1, width: 0.7, seed: 1)]
+
+    /// How much of the glass's water shows: all of it in rain, none once the weather clears.
+    static func glassOpacity(_ look: Look) -> Double { (1 - look.clear) * (0.6 + 0.4 * look.intensity) }
 
     static func draw(_ context: GraphicsContext, _ frame: SceneFrame, _ time: Double, _ look: Look) {
-        let clear = look.clear, drift1 = sin(time * 0.06) * 16, drift2 = sin(time * 0.045 + 1.5) * 20
-        blob(context, -30 + drift1, -10, 175, 72, rgb(28, 40, 54), 0.95 * (1 - 0.65 * clear))
-        blob(context, 60 + drift2, 24, 95, 46, rgb(58, 80, 98), 0.82 * (1 - 0.65 * clear))
-        blob(context, 160 - drift1, 14, 92, 52, rgb(46, 66, 84), 0.85 * (1 - 0.65 * clear))
-        blob(context, 100, frame.height - 16, 170, 64, rgb(210, 226, 232), (0.5 + 0.1 * sin(time * 0.5)) * (1 + 0.3 * look.intensity))
+        let clear = look.clear, stretch = frame.stretch, drift = sin(time * 0.05) * 10
+        // The out-of-focus world: a pale band at the horizon, a dark teal one below it, soft lights.
+        blob(context, 100 + drift, 112 * stretch, 190, 34, rgb(226, 232, 226), 0.6 * (1 - 0.6 * clear))
+        blob(context, 60 + drift, 50 * stretch, 150, 60, rgb(150, 172, 176), 0.5 * (1 - 0.6 * clear))
+        blob(context, 150 - drift, 150 * stretch, 190, 70, rgb(24, 52, 54), 0.75 * (1 - 0.6 * clear))
+        blob(context, 100, frame.height - 16, 170, 64, rgb(120, 150, 150), 0.5 * (1 + 0.3 * look.intensity))
+        for (x, y, r, color) in [(40.0, 196.0, 17.0, rgb(255, 150, 70)), (150, 188, 20, rgb(255, 128, 60)),
+                                 (100, 214, 9, rgb(255, 196, 120)), (182, 214, 11, rgb(255, 170, 90))] {
+            blob(context, x + drift * 0.5, y * stretch, r, r, color, 0.55 * (1 - 0.7 * clear))
+        }
         blob(context, 110, frame.height - 38, 150, 60, rgb(255, 240, 200), 0.85 * clear)
 
         let wind = 0.2 + sin(time * 0.25) * 0.04, travel = frame.height + 60
@@ -374,60 +390,143 @@ private enum Rain {
             context.stroke(streaks, with: .color(.white.opacity(layer.alpha * (1 - 0.8 * clear))),
                            style: StrokeStyle(lineWidth: layer.width, lineCap: .round))
         }
-
-        let live = Int((Double(ripples) * look.intensity).rounded())
-        for i in 0..<live where clear < 0.9 {
-            let life = 1.4, offset = Double(i) * 0.37
-            let n = Int(((time + offset) / life).rounded(.down))
-            let progress = ((time + offset) / life - Double(n)) / 0.68
-            guard progress < 1 else { continue }
-            var random = Seeded(n &* 13 &+ i)
-            let x = random.range(10, SceneFrame.logicalWidth - 10), y = frame.height - random.range(10, 34)
-            let grow = 1 - pow(1 - progress, 3), reach = 2 + random.range(6, 11) * grow
-            context.stroke(Path(ellipseIn: CGRect(x: x - reach, y: y - reach * 0.3, width: reach * 2, height: reach * 0.6)),
-                           with: .color(.white.opacity(0.38 * (1 - progress) * (1 - clear))), lineWidth: 0.8)
-        }
     }
 
-    /// Drops on the pane: each waits and swells, then slides in fits and starts, leaving a trail.
-    static func drops(_ context: GraphicsContext, _ frame: SceneFrame, _ time: Double, _ look: Look) {
+    /// Stick-slip: a drop clings to the glass, lurches down, clings again, and gains speed as it
+    /// gathers weight. Maps progress 0...1 to distance 0...1.
+    private static func slide(_ progress: Double) -> Double {
+        let steps = 7.0, q = pow(min(1, max(0, progress)), 1.3) * steps
+        let n = q.rounded(.down)
+        return min(1, (n + smooth((q - n) / 0.4)) / steps)
+    }
+
+    /// What lands and runs on the pane. Like a particle system's birth, life and death, but a pure
+    /// function of the clock: drizzle lands (a tiny splash, then a bead that swells and later
+    /// dries), and bigger drops gather, slide down in lurches, stretch while they move, and leave
+    /// a wet trail with a few small beads behind them.
+    static func drops(_ context: GraphicsContext, _ frame: SceneFrame, _ time: Double, _ look: Look, density: Double) {
         guard look.clear < 0.9 else { return }
-        let live = Int(2 + 7 * look.intensity)
-        for i in 0..<min(dropSlots, live) {
+        let open = 1 - look.clear
+
+        for i in 0..<Int((12 + 16 * look.intensity) * density) {
+            var random = Seeded(i &* 613 &+ 5)
+            let life = random.range(5.5, 6.5), offset = random.range(0, life)
+            let n = Int(((time + offset) / life).rounded(.down)), u = (time + offset) - Double(n) * life
+            var place = Seeded(n &* 31 &+ i &* 11)
+            let x = place.range(0.1, 0.9) * frame.width, y = place.range(0.05, 0.9) * frame.height, size = place.range(0.9, 1.8)
+            let settle = smooth((life - u) / 1.5) * open
+            if u < 0.4 {
+                let ring = u / 0.4, reach = 1.5 + 4 * ring
+                context.stroke(Path(ellipseIn: CGRect(x: x - reach, y: y - reach, width: 2 * reach, height: 2 * reach)),
+                               with: .color(.white.opacity(0.5 * (1 - ring) * open)), lineWidth: 0.6)
+            }
+            bead(context, x, y, size * smooth(u / 2), settle)
+        }
+
+        for i in 0..<Int((5 + 8 * look.intensity) * density) {
             var random = Seeded(i &* 977 &+ 41)
-            let length = random.range(9, 13), offset = random.range(0, length)
+            let length = random.range(8, 12), offset = random.range(0, length)
             let n = Int(((time + offset) / length).rounded(.down))
             let u = (time + offset) - Double(n) * length
             var place = Seeded(n &* 53 &+ i &* 7)
-            let x = place.range(0.12, 0.88) * frame.width, y0 = place.range(0.05, 0.4) * frame.height
-            let full = place.range(7.8, 11.9), wait = 5.0
-            let radius = u < wait ? 2 + (full - 2) * smooth(u / wait) : max(4.8, full - (u - wait) * 0.15)
-            var y = y0
-            if u >= wait {
-                let progress = (u - wait) / (length - wait)
-                let travel: Double = frame.height - y0 + 30
-                let stutter: Double = progress + 0.05 * sin(progress * 18)
-                y = y0 + travel * stutter
-            }
+            let x0 = place.range(0.12, 0.88) * frame.width, y0 = place.range(0, 0.3) * frame.height
+            let full = place.range(2.8, 4.2), wait = 2.5, travel = frame.height - y0 + 30
+            let radius = u < wait ? 1 + (full - 1) * smooth(u / wait) : max(1.6, full - (u - wait) * 0.05)
+            let progress = max(0, (u - wait) / (length - wait))
+            let y = y0 + travel * slide(progress)
             guard y < frame.height + 12 else { continue }
-            let fade = smooth(u / 0.8) * (1 - look.clear)
+            // A breath of wind: the path wanders a little rather than ruling a straight line.
+            func sway(_ y: Double) -> Double { x0 + sin(y * 0.11 + Double(i)) * 0.5 }
+            let fade = smooth(u / 0.8) * open
+            let dry = (1 - smooth((u - (length - 1.5)) / 1.5)) * fade
+
             if y > y0 + 1 {
                 var trail = Path()
-                trail.move(to: CGPoint(x: x, y: y0))
-                trail.addLine(to: CGPoint(x: x, y: y))
-                context.stroke(trail, with: .linearGradient(Gradient(colors: [.white.opacity(0), .white.opacity(0.28 * fade)]),
-                                                            startPoint: CGPoint(x: x, y: y0), endPoint: CGPoint(x: x, y: y)),
-                               style: StrokeStyle(lineWidth: radius * 0.5, lineCap: .round))
+                trail.move(to: CGPoint(x: sway(y0), y: y0))
+                for ty in stride(from: y0 + 3, to: y, by: 3) { trail.addLine(to: CGPoint(x: sway(ty), y: ty)) }
+                trail.addLine(to: CGPoint(x: sway(y), y: y))
+                context.stroke(trail, with: .linearGradient(Gradient(colors: [rgb(220, 236, 234).opacity(0), rgb(220, 236, 234).opacity(0.3 * fade)]),
+                                                            startPoint: CGPoint(x: x0, y: y0), endPoint: CGPoint(x: x0, y: y)),
+                               style: StrokeStyle(lineWidth: radius * 0.45, lineCap: .round, lineJoin: .round))
+                // What the drop leaves behind as it thins: a few small beads along its path.
+                var left = Seeded(n &* 17 &+ i &* 3)
+                for k in 1...5 {
+                    let by = y0 + (Double(k) * 0.17 + left.range(-0.04, 0.04)) * travel, size = left.range(0.5, 1.2)
+                    let side = left.range(-1.2, 1.2)
+                    if by < y - 4 { bead(context, sway(by) + side, by, size, dry) }
+                }
             }
-            var drop = context
-            drop.translateBy(x: x, y: y)
-            drop.scaleBy(x: 0.82, y: 1.12)
-            let shape = Path(ellipseIn: CGRect(x: -radius, y: -radius, width: 2 * radius, height: 2 * radius))
-            drop.fill(shape, with: .radialGradient(Gradient(stops: [.init(color: .white.opacity(0.95 * fade), location: 0),
-                                                                    .init(color: .white.opacity(0.18 * fade), location: 0.35),
-                                                                    .init(color: .white.opacity(0.07 * fade), location: 1)]),
-                                                   center: CGPoint(x: -radius * 0.3, y: -radius * 0.35), startRadius: radius * 0.05, endRadius: radius))
-            drop.stroke(shape, with: .color(.white.opacity(0.55 * fade)), lineWidth: 1.2)
+            // Moving drops stretch along their path, like particles stretched to their velocity.
+            let speed = (slide(progress + 0.01) - slide(progress)) * travel / (0.01 * (length - wait))
+            bead(context, sway(y), y, radius * 1.1, fade, stretch: 1 + min(0.9, speed / 160))
+        }
+    }
+
+    /// A bead of water as a clear lens with no outline: the world flipped inside (dark above,
+    /// light below), soft shading instead of an edge and one sharp highlight. A moving drop
+    /// (`stretch` > 1) becomes a tear drop: a round belly below, tapering to a point above.
+    static func bead(_ context: GraphicsContext, _ x: Double, _ y: Double, _ r: Double, _ alpha: Double, stretch: Double = 1) {
+        let rx = r * 0.8, ry = r * 1.08 * stretch
+        let shape: Path
+        if stretch > 1.05 {
+            var p = Path()
+            p.move(to: CGPoint(x: 0, y: -ry))
+            p.addCurve(to: CGPoint(x: rx, y: ry * 0.45), control1: CGPoint(x: rx * 0.25, y: -ry * 0.35), control2: CGPoint(x: rx, y: -ry * 0.05))
+            p.addCurve(to: CGPoint(x: 0, y: ry), control1: CGPoint(x: rx, y: ry * 0.85), control2: CGPoint(x: rx * 0.55, y: ry))
+            p.addCurve(to: CGPoint(x: -rx, y: ry * 0.45), control1: CGPoint(x: -rx * 0.55, y: ry), control2: CGPoint(x: -rx, y: ry * 0.85))
+            p.addCurve(to: CGPoint(x: 0, y: -ry), control1: CGPoint(x: -rx, y: -ry * 0.05), control2: CGPoint(x: -rx * 0.25, y: -ry * 0.35))
+            shape = p
+        } else {
+            shape = Path(ellipseIn: CGRect(x: -rx, y: -ry, width: 2 * rx, height: 2 * ry))
+        }
+        var c = context
+        c.translateBy(x: x, y: y)
+        // A faint shadow on the pane, a little lower and wider than the drop.
+        c.fill(shape.applying(CGAffineTransform(scaleX: 1.12, y: 1.08).translatedBy(x: rx * 0.2, y: ry * 0.3)),
+               with: .color(.black.opacity(0.1 * alpha)))
+        var lens = c
+        lens.clip(to: shape)
+        lens.fill(shape, with: .linearGradient(Gradient(stops: [
+            .init(color: rgb(8, 18, 20).opacity(0.2 * alpha), location: 0),
+            .init(color: rgb(70, 96, 98).opacity(0.04 * alpha), location: 0.5),
+            .init(color: rgb(222, 238, 234).opacity(0.42 * alpha), location: 1)]),
+            startPoint: CGPoint(x: 0, y: -ry), endPoint: CGPoint(x: 0, y: ry)))
+        lens.fill(shape, with: .radialGradient(Gradient(stops: [
+            .init(color: .clear, location: 0.3),
+            .init(color: rgb(4, 12, 14).opacity(0.16 * alpha), location: 1)]),
+            center: CGPoint(x: 0, y: ry * 0.15), startRadius: 0, endRadius: max(rx, ry) * 1.05))
+        // Light gathering at the bottom of the drop.
+        lens.fill(shape, with: .radialGradient(Gradient(colors: [rgb(240, 250, 246).opacity(0.45 * alpha), .clear]),
+                                               center: CGPoint(x: 0, y: ry * 0.7), startRadius: 0, endRadius: rx * 1.1))
+        if r > 1.2 {
+            let h = max(0.3, r * 0.12 * min(stretch, 1.6))
+            c.fill(Path(ellipseIn: CGRect(x: -rx * 0.36 - max(0.35, r * 0.16), y: -ry * 0.2 - h, width: 2 * max(0.35, r * 0.16), height: 2 * h)),
+                   with: .color(.white.opacity(0.9 * alpha)))
+        }
+    }
+
+    /// The fine mist on the glass: tiny still beads. Everything bigger is alive (see `drops`).
+    /// Seeded, so it is the same on every screen.
+    static func glass(_ context: GraphicsContext, _ frame: SceneFrame) {
+        var random = Seeded(7)
+        for _ in 0..<220 {
+            let radius = 0.4 + 0.7 * random.next()
+            let bx = random.range(0, frame.width), by = pow(random.next(), 1.2) * frame.height
+            bead(context, bx, by, radius, random.range(0.6, 0.9))
+        }
+    }
+}
+
+/// The still water on the pane. A `Canvas` only redraws when something it reads changes, so
+/// outside the `TimelineView` these beads are drawn once, not thirty times a second.
+private struct RainGlass: View {
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0 else { return }
+            let scale = size.width / SceneFrame.logicalWidth
+            var context = context
+            context.scaleBy(x: scale, y: scale)
+            Rain.glass(context, SceneFrame(height: size.height / scale))
         }
     }
 }

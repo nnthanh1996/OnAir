@@ -45,7 +45,7 @@
 <h1>OnAir · weather motion</h1>
 <p class="sub">Live prototype of the four weather themes. Switch the watch state to see the scene settle, brighten or clear.</p>
 <div class="row" id="row"></div>
-<p class="note">Timing is real-time and eased: strikes pre-glow inside the cloud for 0.7s, flash twice (about 80ms apart) and decay over roughly a second; rain has three depths, ripples on the mist line and drops that gather and slide on the pane. Reduced-motion turns off flashes and slows the rain.</p>
+<p class="note">Timing is real-time and eased: strikes pre-glow inside the cloud for 0.7s, flash twice (about 80ms apart) and decay over roughly a second; rain is a blurred grey-green world with warm bokeh behind a pane of borderless glassy beads and rivulets; in the porthole, drops land, swell and slide in stick-slip hops, stretching as they speed up and leaving beads behind. Reduced-motion turns off flashes and slows the rain.</p>
 
 <script>
 (() => {
@@ -76,6 +76,72 @@
     const g = c.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, mix(pal.a[0], pal.c[0], cl)); g.addColorStop(.55, mix(pal.a[1], pal.c[1], cl)); g.addColorStop(1, mix(pal.a[2], pal.c[2], cl));
     c.fillStyle = g; c.fillRect(0, 0, W, H);
+  }
+
+  // A water bead as a clear lens with no outline: the world flipped inside (dark high, bright low),
+  // soft shading instead of an edge, one sharp highlight. Moving drops (long > 1) become tear drops:
+  // round belly below, tapering to a point above.
+  function bead(c, x, y, r, a, long = 1) {
+    const rx = r * .8, ry = r * 1.08 * long, tear = long > 1.05;
+    const shape = () => {
+      c.beginPath();
+      if (!tear) { c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); return; }
+      c.moveTo(0, -ry);
+      c.bezierCurveTo(rx * .25, -ry * .35, rx, -ry * .05, rx, ry * .45);
+      c.bezierCurveTo(rx, ry * .85, rx * .55, ry, 0, ry);
+      c.bezierCurveTo(-rx * .55, ry, -rx, ry * .85, -rx, ry * .45);
+      c.bezierCurveTo(-rx, -ry * .05, -rx * .25, -ry * .35, 0, -ry);
+    };
+    c.save(); c.translate(x, y);
+    c.save(); c.translate(rx * .2, ry * .3); c.scale(1.12, 1.08); c.fillStyle = `rgba(0,0,0,${.1 * a})`; shape(); c.fill(); c.restore();   // soft shadow on the pane
+    c.save(); shape(); c.clip();
+    const g = c.createLinearGradient(0, -ry, 0, ry);
+    g.addColorStop(0, `rgba(8,18,20,${.2 * a})`); g.addColorStop(.5, `rgba(70,96,98,${.04 * a})`); g.addColorStop(1, `rgba(222,238,234,${.42 * a})`);
+    c.fillStyle = g; c.fillRect(-rx, -ry, rx * 2, ry * 2);
+    c.scale(1, ry / rx);
+    const e = c.createRadialGradient(0, rx * .15, rx * .3, 0, rx * .15, rx * 1.05);                 // faint rim shading, never a line
+    e.addColorStop(0, 'rgba(4,12,14,0)'); e.addColorStop(1, `rgba(4,12,14,${.16 * a})`);
+    c.fillStyle = e; c.fillRect(-rx, -rx * 1.5, rx * 2, rx * 3);
+    c.restore();
+    c.save(); shape(); c.clip();
+    const lo = c.createRadialGradient(0, ry * .7, 0, 0, ry * .7, rx * 1.1);                         // light gathering at the bottom
+    lo.addColorStop(0, `rgba(240,250,246,${.45 * a})`); lo.addColorStop(1, 'rgba(240,250,246,0)');
+    c.fillStyle = lo; c.fillRect(-rx, 0, rx * 2, ry); c.restore();
+    if (r > 1.2) { c.fillStyle = `rgba(255,255,255,${.9 * a})`; c.beginPath(); c.ellipse(-rx * .36, -ry * .2, Math.max(.35, r * .16), Math.max(.3, r * .12 * Math.min(long, 1.6)), -.4, 0, Math.PI * 2); c.fill(); }
+    c.restore();
+  }
+  const sm = x => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+  function seeded(seed) { let a = (seed * 2654435761 + 1234567) >>> 0; return { next() { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }, range(lo, hi) { return lo + this.next() * (hi - lo); } }; }
+  // Stick-slip: cling, lurch, cling again, gaining speed as the drop gathers weight.
+  function slide(p) { const steps = 7, q = Math.pow(Math.min(1, Math.max(0, p)), 1.3) * steps, n = Math.floor(q); return Math.min(1, (n + sm((q - n) / .4)) / steps); }
+  // Drizzle that lands (tiny ring, swells, later dries) and bigger drops that slide in lurches,
+  // stretch while moving and leave a wet trail with small beads. A pure function of the clock.
+  function glassDrops(c, fw, fh, time, i0, clear, dens = 1) {
+    const open = 1 - clear;
+    for (let i = 0; i < Math.floor((12 + 16 * i0) * dens); i++) {
+      const R = seeded(i * 613 + 5), life = R.range(5.5, 6.5), off = R.range(0, life), n = Math.floor((time + off) / life), u = time + off - n * life;
+      const P = seeded(n * 31 + i * 11), x = P.range(.1, .9) * fw, y = P.range(.05, .9) * fh, size = P.range(.9, 1.8), settle = sm((life - u) / 1.5) * open;
+      if (u < .4) { const ring = u / .4, reach = 1.5 + 4 * ring; c.strokeStyle = `rgba(255,255,255,${.5 * (1 - ring) * open})`; c.lineWidth = .6; c.beginPath(); c.arc(x, y, reach, 0, 6.3); c.stroke(); }
+      bead(c, x, y, size * sm(u / 2), settle);
+    }
+    for (let i = 0; i < Math.floor((5 + 8 * i0) * dens); i++) {
+      const R = seeded(i * 977 + 41), length = R.range(8, 12), off = R.range(0, length), n = Math.floor((time + off) / length), u = time + off - n * length;
+      const P = seeded(n * 53 + i * 7), x0 = P.range(.12, .88) * fw, y0 = P.range(.0, .3) * fh, full = P.range(2.8, 4.2), wait = 2.5, travel = fh - y0 + 30;
+      const radius = u < wait ? 1 + (full - 1) * sm(u / wait) : Math.max(1.6, full - (u - wait) * .05);
+      const prog = Math.max(0, (u - wait) / (length - wait)), y = y0 + travel * slide(prog);
+      if (y >= fh + 12) continue;
+      const sway = yy => x0 + Math.sin(yy * .11 + i) * .5, fade = sm(u / .8) * open, dry = (1 - sm((u - (length - 1.5)) / 1.5)) * fade;
+      if (y > y0 + 1) {
+        const gr = c.createLinearGradient(0, y0, 0, y); gr.addColorStop(0, 'rgba(220,236,234,0)'); gr.addColorStop(1, `rgba(220,236,234,${.3 * fade})`);
+        c.strokeStyle = gr; c.lineWidth = radius * .45; c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(sway(y0), y0);
+        for (let ty = y0 + 3; ty < y; ty += 3) c.lineTo(sway(ty), ty);
+        c.lineTo(sway(y), y); c.stroke();
+        const L = seeded(n * 17 + i * 3);
+        for (let k = 1; k <= 5; k++) { const by = y0 + (k * .17 + L.range(-.04, .04)) * travel, sz = L.range(.5, 1.2), side = L.range(-1.2, 1.2); if (by < y - 4) bead(c, sway(by) + side, by, sz, dry); }
+      }
+      const speed = (slide(prog + .01) - slide(prog)) * travel / (.01 * (length - wait));
+      bead(c, sway(y), y, radius * 1.1, fade, 1 + Math.min(.9, speed / 160));
+    }
   }
 
   /* ---------------- THUNDER ---------------- */
@@ -155,11 +221,17 @@
   /* ---------------- RAINING ---------------- */
   const RAIN_STATES = { Listening: { i: .4 }, Working: { i: 1 }, Question: { i: .4 }, Sent: { i: .05 } };
   function rain() {
-    const pal = { a: ['#22384A', '#456378', '#8FAAB8'], c: ['#4A6A80', '#88AABA', '#E2EEEC'] };
-    const layers = [
-      { n: 46, sp: 95, len: 8, a: .22, w: .7 }, { n: 30, sp: 175, len: 15, a: .38, w: 1.1 }, { n: 14, sp: 310, len: 26, a: .55, w: 1.6 }
-    ].map(L => ({ ...L, p: Array.from({ length: L.n }, () => ({ x: rnd(-20, W + 20), y: rnd(-30, H) })) }));
-    let clock = 0, ripples = [], drops = [], spawnR = 0, spawnD = 0, inten = .4;
+    const pal = { a: ['#2C3E40', '#4E6466', '#8AA0A0'], c: ['#4A6A80', '#88AABA', '#E2EEEC'] };
+    const layers = [{ n: 16, sp: 120, len: 7, a: .1, w: .7 }].map(L => ({ ...L, p: Array.from({ length: L.n }, () => ({ x: rnd(-20, W + 20), y: rnd(-30, H) })) }));
+    let clock = 0, ripples = [], spawnR = 0, inten = .4;
+    // Beads stuck to the glass: many tiny, a few big (r ~ 0.8..3.4), packed denser toward the top.
+    // Fine mist beads stay put; every visible drop and run is live (glassDrops).
+    const beads = Array.from({ length: 220 }, () => {
+      const r = .4 + .7 * Math.random();
+      return { x: rnd(0, W), y: Math.pow(Math.random(), 1.2) * H, r, s: rnd(.6, .9), long: 1 };
+    });
+    const bokeh = [[40, 196, 17, '255,150,70'], [150, 188, 20, '255,128,60'], [100, 214, 9, '255,196,120'], [182, 214, 11, '255,170,90']];
+    let layer = null;
     const PANE = { x0: 76, x1: 132, y0: 44, y1: 136 };
     return {
       accent: '#4FD1C5',
@@ -176,30 +248,20 @@
           }
           L.wind = wind;
         }
-        spawnR += dm * (7 * inten) * (1 - k.clear);
+        spawnR = 0;
         while (spawnR > 1) { spawnR--; ripples.push({ x: rnd(10, W - 10), y: rnd(214, 238), t: 0, big: rnd(6, 11) }); }
         ripples.forEach(r => r.t += dm / .95); ripples = ripples.filter(r => r.t < 1);
-        spawnD += dm * (.5 + 1.6 * inten) * (1 - k.clear);
-        while (spawnD > 1) { spawnD--; if (drops.length < 3 + 6 * inten) drops.push({ x: rnd(PANE.x0, PANE.x1), y: rnd(PANE.y0, PANE.y0 + 46), r: .7, th: rnd(2.6, 3.9), g: rnd(.5, 1.1), slide: false, vy: 0, sd: rnd(0, 9), trail: [] }); }
-        for (const d of drops) {
-          if (!d.slide) { d.r += d.g * dm * (.5 + inten); if (d.r >= d.th) d.slide = true; }
-          else {
-            const ph = Math.sin(clock * 2.1 + d.sd), target = ph > -.15 ? 20 + 16 * (ph + .15) : 2;
-            d.vy += (target - d.vy) * dt * 4; d.y += d.vy * dm; d.r = Math.max(1.6, d.r - dm * .05);
-            const last = d.trail[d.trail.length - 1];
-            if (!last || d.y - last.y > 1.4) { d.trail.push({ x: d.x + Math.sin(d.y * .35 + d.sd) * .3, y: d.y }); if (d.trail.length > 70) d.trail.shift(); }
-          }
-        }
-        drops = drops.filter(d => d.y < PANE.y1 + 10 && (k.clear < .9 || d.slide));
       },
       scene(c, t, k) {
         const cl = k.clear;
         sky(c, pal, cl);
-        const d1 = Math.sin(t * .06) * 16, d2 = Math.sin(t * .045 + 1.5) * 20;
-        blob(c, -30 + d1, -10, 175, 72, '28,40,54', .95 * (1 - .65 * cl));
-        blob(c, 60 + d2, 24, 95, 46, '58,80,98', .82 * (1 - .65 * cl));
-        blob(c, 160 - d1, 14, 92, 52, '46,66,84', .85 * (1 - .65 * cl));
-        blob(c, 100, 232, 170, 64, '210,226,232', (.5 + .1 * Math.sin(t * .5)) * (1 + .3 * k.i));
+        // out-of-focus world behind the glass: pale overcast above, a dark teal band, soft lights below
+        const d1 = Math.sin(t * .05) * 10;
+        blob(c, 100 + d1, 112, 190, 34, '226,232,226', .6 * (1 - .6 * cl));
+        blob(c, 60 + d1, 50, 150, 60, '150,172,176', .5 * (1 - .6 * cl));
+        blob(c, 150 - d1, 150, 190, 70, '24,52,54', .75 * (1 - .6 * cl));
+        blob(c, 100, 232, 170, 64, '120,150,150', .5 * (1 + .3 * k.i));
+        for (const [x, y, r, rgb] of bokeh) blob(c, x + d1 * .5, y, r, r, rgb, .55 * (1 - .7 * cl));
         blob(c, 110, 210, 150, 60, '255,240,200', .85 * cl);
         c.save(); c.lineCap = 'round';
         for (const L of layers) {
@@ -207,30 +269,22 @@
           for (let i = 0; i < L.cnt; i++) { const q = L.p[i]; c.moveTo(q.x, q.y); c.lineTo(q.x + L.wind * L.len, q.y - L.len); }
           c.stroke();
         }
-        c.lineWidth = .8;
-        for (const r of ripples) {
-          const e = 1 - Math.pow(1 - r.t, 3), a = .38 * (1 - r.t) * (1 - cl);
-          c.strokeStyle = `rgba(255,255,255,${a})`; c.beginPath(); c.ellipse(r.x, r.y, 2 + r.big * e, (2 + r.big * e) * .3, 0, 0, Math.PI * 2); c.stroke();
+        const fade = (1 - cl) * (.6 + .4 * k.i);
+        if (!layer) {
+          const S = 3; layer = document.createElement('canvas'); layer.width = W * S; layer.height = H * S;
+          const lc = layer.getContext('2d'); lc.scale(S, S);
+          lc.lineCap = 'round';
+          for (const b of beads) bead(lc, b.x, b.y, b.r, b.s, b.long);
         }
+        c.globalAlpha = fade; c.drawImage(layer, 0, 0, W, H); c.globalAlpha = 1;
+        if (cl < .9) glassDrops(c, W, H, reduce ? 40 : clock, k.i, cl, 2.2);
         c.restore();
       },
       pane(c, k) {
-        const fade = 1 - k.clear;
-        c.save(); c.lineCap = 'round';
-        for (const d of drops) {
-          const n = d.trail.length;
-          for (let i = 1; i < n; i++) {
-            c.strokeStyle = `rgba(255,255,255,${.28 * (i / n) * fade})`; c.lineWidth = Math.max(.5, d.r * .5 * (i / n) + .2);
-            c.beginPath(); c.moveTo(d.trail[i - 1].x, d.trail[i - 1].y); c.lineTo(d.trail[i].x, d.trail[i].y); c.stroke();
-          }
-        }
-        for (const d of drops) {
-          c.save(); c.globalAlpha = fade; c.translate(d.x, d.y); c.scale(.82, 1.12);
-          const g = c.createRadialGradient(-d.r * .3, -d.r * .35, d.r * .05, 0, 0, d.r);
-          g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(.35, 'rgba(255,255,255,.18)'); g.addColorStop(1, 'rgba(255,255,255,.07)');
-          c.fillStyle = g; c.beginPath(); c.arc(0, 0, d.r, 0, Math.PI * 2); c.fill();
-          c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = .5; c.stroke(); c.restore();
-        }
+        // Drawn like the app does: in a 208-wide space scaled to the porthole.
+        const sc = (PANE.x1 - PANE.x0) / W;
+        c.save(); c.translate(PANE.x0, PANE.y0); c.scale(sc, sc);
+        if (k.clear < .9) glassDrops(c, W, (PANE.y1 - PANE.y0) / sc, reduce ? 40 : clock, k.i, k.clear);
         c.restore();
       },
       rim(k) { return k.i > .8 ? { color: '79,209,197', a: .35 * k.i } : null; }

@@ -357,16 +357,16 @@ extension WatchTheme {
     public static let rain = WatchTheme(
         id: "onair.rain", name: "Raining",
         colors: Palette(
-            listening: .init(background: "#456378", foreground: "#FFFFFF", cap: "#22384A",
-                             sky: ["#22384A", "#456378", "#8FAAB8"]),
+            listening: .init(background: "#4E6466", foreground: "#FFFFFF", cap: "#2C3E40",
+                             sky: ["#2C3E40", "#4E6466", "#8AA0A0"]),
             working: .init(background: "#3A566A", foreground: "#FFFFFF", cap: "#1C2E3E",
                            sky: ["#1C2E3E", "#3A566A", "#7E9AAA"]),
             sent: .init(background: "#4A6A80", foreground: "#FFFFFF", cap: "#4A6A80",
                         sky: ["#4A6A80", "#88AABA", "#E2EEEC"]),
             notConnected: .init(background: "#2C404E", foreground: "#FFFFFF", cap: "#2C404E",
                                 sky: ["#141F28", "#2C404E", "#4E3F48"]),
-            question: .init(background: "#456378", foreground: "#FFFFFF", cap: "#22384A",
-                            sky: ["#22384A", "#456378", "#8FAAB8"]),
+            question: .init(background: "#4E6466", foreground: "#FFFFFF", cap: "#2C3E40",
+                            sky: ["#2C3E40", "#4E6466", "#8AA0A0"]),
             activity: ["#4FD1C5", "#FFFFFF", "#88AABA"]
         ),
         font: .rounded, icons: IconStyle(mac: .laptop), weather: .rain
