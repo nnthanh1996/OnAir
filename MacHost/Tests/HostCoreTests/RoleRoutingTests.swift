@@ -158,3 +158,19 @@ struct RoleRoutingTests {
         #expect(await eventually { second.receivedError(code: "pairing_busy") || first.receivedError(code: "pairing_busy") })
     }
 }
+
+@MainActor
+struct PairingRoleTests {
+    @Test func approvalPromptNamesTheClaimedRole() async {
+        let h = Harness()
+        _ = h.registerNewDevice(role: .phone)
+        #expect(await eventually { h.pairing.awaitingApproval != nil })
+        #expect(h.pairing.awaitingRole == .phone)
+        h.pairing.decide(false)
+        #expect(h.pairing.awaitingRole == nil)
+        _ = h.registerNewDevice(role: .watch)
+        #expect(await eventually { h.pairing.awaitingApproval != nil })
+        #expect(h.pairing.awaitingRole == .watch)
+        h.pairing.decide(false)
+    }
+}

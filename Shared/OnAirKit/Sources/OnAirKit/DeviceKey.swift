@@ -2,8 +2,9 @@ import CryptoKit
 import Foundation
 import Security
 
-/// The watch's signing identity. In the Secure Enclave when the hardware has one (the private
-/// key never exists in app memory); a Keychain-held software key otherwise (e.g. Simulator).
+/// This device's signing identity (the watch's or the iPhone's). In the Secure Enclave when the
+/// hardware has one (the private key never exists in app memory); a Keychain-held software key
+/// otherwise (e.g. Simulator).
 public struct DeviceKey: Sendable {
     public let publicKey: P256.Signing.PublicKey
     private let signer: @Sendable (Data) throws -> P256.Signing.ECDSASignature
@@ -88,12 +89,12 @@ public enum DeviceKeyError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .corrupt:
-            "This watch's key is damaged. Delete OnAir from the watch and pair again."
+            "This device's key is damaged. Delete OnAir from this device and pair again."
         case .keychain(errSecMissingEntitlement):
             // A build installed with code signing turned off can't use the Keychain.
             "This copy of OnAir can't use the Keychain. Reinstall it from Xcode with signing on."
         case .keychain(let status):
-            "This watch couldn't use its Keychain (error \(status))."
+            "This device couldn't use its Keychain (error \(status))."
         }
     }
 }

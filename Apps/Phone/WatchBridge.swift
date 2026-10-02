@@ -49,6 +49,14 @@ final class WatchBridge: NSObject {
         return watch
     }
 
+    /// Whether a pairing code could reach the watch app at all (a watch is paired with this
+    /// iPhone and has OnAir installed), so the iPhone only asks the Mac for one when it can.
+    var canHandOffToWatch: Bool {
+        guard WCSession.isSupported() else { return false }
+        let session = WCSession.default
+        return session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
+    }
+
     func activate() {
         guard WCSession.isSupported() else { return status = .failed("This iPhone can't talk to an Apple Watch") }
         WCSession.default.delegate = self

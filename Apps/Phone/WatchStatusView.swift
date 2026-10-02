@@ -1,12 +1,15 @@
 import SwiftUI
 import OnAirKit
 
-/// The Watch tab: the pairing screen while the watch has no Mac, otherwise the watch's status.
+/// The Watch tab: the pairing screen while the watch has no Mac (or pairing was asked for),
+/// otherwise the watch's status.
 struct PairTab: View {
     let bridge: WatchBridge
+    let model: PhoneModel
+    /// Pairing asked for while the watch already has a Mac (another Mac, or this iPhone).
+    @Binding var pairingAnotherMac: Bool
     /// The theme both devices use, for the live watch picture and the glow.
     @Environment(\.watchTheme) private var theme
-    @State private var pairingAnotherMac = false
 
     var body: some View {
         if let snapshot = bridge.pairedWatch, !pairingAnotherMac {
@@ -14,14 +17,18 @@ struct PairTab: View {
                             reconnectState: bridge.reconnectState, reconnect: bridge.reconnect,
                             pairAnother: { pairingAnotherMac = true }, unpair: bridge.unpair)
         } else {
-            PairingView(bridge: bridge)
+            PairingView(bridge: bridge, model: model)
                 .overlay(alignment: .topLeading) {
-                    if pairingAnotherMac {
+                    if pairingAnotherMac && bridge.pairedWatch != nil {
                         Button("Cancel") { pairingAnotherMac = false }.padding()
                     }
                 }
                 // Once the watch reports a (new) Mac, show its status again.
                 .onChange(of: bridge.watch?.mac) { _, mac in if mac != nil { pairingAnotherMac = false } }
+                // This iPhone just paired and the watch already has a Mac: back to its status.
+                .onChange(of: model.isPaired) { _, paired in
+                    if paired, bridge.pairedWatch != nil { pairingAnotherMac = false }
+                }
         }
     }
 }

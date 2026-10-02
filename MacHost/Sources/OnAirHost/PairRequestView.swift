@@ -10,6 +10,8 @@ struct PairRequestView: View {
     static let style = SkyStyle(theme: .cloudy, state: .question)
 
     let deviceName: String
+    /// What the device says it is; names it in the prompt.
+    var role: DeviceRole = .watch
     /// When the request is denied automatically; nil shows no countdown.
     let deadline: Date?
     /// How long the Mac waits in all, for the countdown bar.
@@ -21,14 +23,16 @@ struct PairRequestView: View {
             disc
 
             VStack(spacing: 8) {
-                Text("PAIRING REQUEST")
+                Text(role == .phone ? "IPHONE PAIRING REQUEST" : "APPLE WATCH PAIRING REQUEST")
                     .font(.caption.weight(.semibold))
                     .tracking(1.4)
                     .foregroundStyle(Color(red: 1, green: 0.72, blue: 0.42))
                 Text("Pair “\(deviceName)”?")
                     .font(.title2.bold())
                     .multilineTextAlignment(.center)
-                Text("This watch will get your Mac's questions and can answer them. Only approve a watch you are pairing right now.")
+                Text(role == .phone
+                     ? "This iPhone will see what happens on your Mac and can rate it. Only approve an iPhone you are pairing right now."
+                     : "This watch will get your Mac's questions and can answer them. Only approve a watch you are pairing right now.")
                     .font(.callout)
                     .opacity(0.85)
                     .multilineTextAlignment(.center)
@@ -72,7 +76,7 @@ struct PairRequestView: View {
     /// The watch in the airplane window, against the dusk sky.
     private var disc: some View {
         Porthole(width: 66) {
-            Image(systemName: "applewatch")
+            Image(systemName: role == .phone ? "iphone" : "applewatch")
                 .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(.white)
                 .shadow(color: .orange.opacity(0.7), radius: 8)

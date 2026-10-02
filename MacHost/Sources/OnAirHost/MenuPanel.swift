@@ -235,7 +235,7 @@ struct PairingCard: View {
             .padding(12)
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
         } else if pairing.awaitingApproval != nil {
-            Label("A watch is waiting for your approval", systemImage: "hand.raised.fill")
+            Label(pairing.awaitingRole == .phone ? "An iPhone is waiting for your approval" : "A watch is waiting for your approval", systemImage: "hand.raised.fill")
                 .font(.callout)
                 .foregroundStyle(.orange)
         } else {

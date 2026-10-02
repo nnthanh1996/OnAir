@@ -227,7 +227,7 @@ public final class SessionRouter {
         let name = String(rawName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
 
         session.registering = true
-        let approved = await pairing.requestApproval(deviceName: name.isEmpty ? "Unnamed device" : name)
+        let approved = await pairing.requestApproval(deviceName: name.isEmpty ? "Unnamed device" : name, role: role ?? .watch)
         session.registering = false
         guard approved, session.isOpen else {
             return close(session, code: "denied", message: "Pairing was not approved on the Mac")
