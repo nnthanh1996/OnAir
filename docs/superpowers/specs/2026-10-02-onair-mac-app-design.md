@@ -204,5 +204,5 @@ Rules for all of them:
 
 ## Open items
 
-- Verify the notification database table and column names on the target macOS version when building the reader. The format is undocumented.
+- Verify the notification database table and column names on the target macOS version when building the reader. The format is undocumented. Manual checklist item: paste-verify the real schema here once checked.
 - Confirm FoundationModels guided generation can express the per-item nudge and summary schema within the batch size and timeout above.
