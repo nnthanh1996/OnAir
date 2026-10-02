@@ -1,0 +1,144 @@
+import Foundation
+import SQLite3
+
+/// Reads the macOS Notification Center database by copying it (plus WAL) to a temp folder and
+/// opening the copy read-only. Notification text is never logged.
+public struct NotificationReader: Sendable {
+    public enum Failure: Error, Equatable { case noAccess, schemaChanged, unreadable }
+    public struct Batch: Sendable, Equatable {
+        public var events: [ActivityEvent]
+        public var lastRecId: Int64
+        public init(events: [ActivityEvent], lastRecId: Int64) {
+            self.events = events
+            self.lastRecId = lastRecId
+        }
+    }
+
+    // Schema constants (Step 0 could not verify on this machine: no Full Disk Access).
+    static let recordTable = "record"
+    static let appTable = "app"
+    static let recIdColumn = "rec_id"
+    static let recAppIdColumn = "app_id"
+    static let dataColumn = "data"
+    static let deliveredColumn = "delivered_date"
+    static let appIdColumn = "app_id"
+    static let identifierColumn = "identifier"
+    static let maxBodyLength = 4_000
+
+    public static let defaultDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appending(path: "Library/Group Containers/group.com.apple.usernoted/db2")
+
+    let directory: URL
+    let ownBundleID: String
+    let tempRoot: URL
+    let groupingWindow: TimeInterval
+
+    public init(directory: URL = defaultDirectory, ownBundleID: String = "com.alannguyen.onair",
+                tempRoot: URL = FileManager.default.temporaryDirectory, groupingWindow: TimeInterval = 5) {
+        self.directory = directory
+        self.ownBundleID = ownBundleID
+        self.tempRoot = tempRoot
+        self.groupingWindow = groupingWindow
+    }
+
+    /// Cheap change check: the newest mtime of `db`/`db-wal`.
+    public func changeStamp() -> Date? {
+        ["db", "db-wal"].compactMap { name -> Date? in
+            let url = directory.appending(path: name)
+            guard FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+            return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }.max()
+    }
+
+    private struct Row {
+        var recId: Int64
+        var bundleID: String?
+        var sender: String?
+        var title: String
+        var body: String
+        var date: Date
+    }
+
+    /// New rows with `rec_id > after`, parsed, grouped, own app excluded.
+    public func read(after: Int64, now: Date = .now) throws(Failure) -> Batch {
+        let source = directory.appending(path: "db")
+        guard FileManager.default.isReadableFile(atPath: source.path) else { throw .noAccess }
+
+        let work = tempRoot.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: work) }
+        do {
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            for name in ["db", "db-wal", "db-shm"] {
+                let from = directory.appending(path: name)
+                if FileManager.default.fileExists(atPath: from.path) {
+                    try FileManager.default.copyItem(at: from, to: work.appending(path: name))
+                }
+            }
+        } catch {
+            throw .unreadable
+        }
+
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(work.appending(path: "db").path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            sqlite3_close(handle)
+            throw .unreadable
+        }
+        defer { sqlite3_close(handle) }
+
+        let sql = """
+        SELECT r.\(Self.recIdColumn), a.\(Self.identifierColumn), r.\(Self.dataColumn), r.\(Self.deliveredColumn) \
+        FROM \(Self.recordTable) r LEFT JOIN \(Self.appTable) a ON a.\(Self.appIdColumn) = r.\(Self.recAppIdColumn) \
+        WHERE r.\(Self.recIdColumn) > ? ORDER BY r.\(Self.recIdColumn)
+        """
+        var stmt: OpaquePointer?
+        let prep = sqlite3_prepare_v2(handle, sql, -1, &stmt, nil)
+        defer { sqlite3_finalize(stmt) }
+        guard prep == SQLITE_OK else {
+            // A file that isn't a database at all is unreadable; missing tables/columns mean the schema moved.
+            throw (prep == SQLITE_NOTADB || prep == SQLITE_CORRUPT) ? .unreadable : .schemaChanged
+        }
+        sqlite3_bind_int64(stmt, 1, after)
+
+        let floor = Date(timeIntervalSinceReferenceDate: 0)
+        var rows: [Row] = []
+        var lastRecId = after
+        while true {
+            let step = sqlite3_step(stmt)
+            if step == SQLITE_DONE { break }
+            guard step == SQLITE_ROW else { throw .unreadable }
+            let recId = sqlite3_column_int64(stmt, 0)
+            lastRecId = max(lastRecId, recId)
+            let bundle = sqlite3_column_text(stmt, 1).map { String(cString: $0) }
+            guard let blobPtr = sqlite3_column_blob(stmt, 2) else { continue }
+            let blob = Data(bytes: blobPtr, count: Int(sqlite3_column_bytes(stmt, 2)))
+            guard let plist = try? PropertyListSerialization.propertyList(from: blob, options: [], format: nil),
+                  let dict = plist as? [String: Any], let req = dict["req"] as? [String: Any] else { continue }
+            let titl = req["titl"] as? String ?? ""
+            let subt = req["subt"] as? String
+            let body = String((req["body"] as? String ?? "").prefix(Self.maxBodyLength))
+            let raw = Date(timeIntervalSinceReferenceDate: sqlite3_column_double(stmt, 3))
+            let date = min(max(raw, floor), now)
+            if bundle == ownBundleID { continue }
+            rows.append(Row(recId: recId, bundleID: bundle, sender: subt ?? (titl.isEmpty ? nil : titl),
+                            title: titl, body: body, date: date))
+        }
+
+        var events: [ActivityEvent] = []
+        var i = 0
+        while i < rows.count {
+            let first = rows[i]
+            var last = first
+            var count = 1
+            var j = i + 1
+            while j < rows.count, rows[j].bundleID == first.bundleID, rows[j].sender == first.sender,
+                  abs(rows[j].date.timeIntervalSince(first.date)) <= groupingWindow {
+                last = rows[j]; count += 1; j += 1
+            }
+            events.append(ActivityEvent(id: "rec:\(last.recId)", source: .macApp, kind: .notification,
+                                        bundleID: last.bundleID, appName: nil, sender: last.sender,
+                                        title: last.title, body: last.body, date: last.date, grouped: count))
+            i = j
+        }
+        return Batch(events: events, lastRecId: lastRecId)
+    }
+}
