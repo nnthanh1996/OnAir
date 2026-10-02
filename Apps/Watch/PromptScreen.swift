@@ -114,17 +114,13 @@ struct PromptScreen: View {
         // edge and the peek card hugs the bottom.
         .padding(.top, 14)
         .padding(.bottom, next == nil ? 12 : 0)
-        .overlay(alignment: .leading) { if count > 1 { pageDots(ink: ink) } }
         .ignoresSafeArea()
         .sheet(isPresented: $readingFull) { FullQuestion(prompt: prompt) }
-        .confirmationDialog(
-            "Confirm “\(confirming?.label ?? "")”?", isPresented: .constant(confirming != nil), titleVisibility: .visible
-        ) {
-            Button(confirming?.label ?? "", role: .destructive) {
+        .sheet(isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
+            ConfirmChoice(label: confirming?.label ?? "") {
                 if let option = confirming { choose(option) }
                 confirming = nil
             }
-            Button("Cancel", role: .cancel) { confirming = nil }
         }
     }
 
@@ -143,19 +139,6 @@ struct PromptScreen: View {
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
                 .foregroundStyle(ink.opacity(0.6))
         }
-    }
-
-    /// Which request of the queue this is, down the leading edge.
-    private func pageDots(ink: Color) -> some View {
-        VStack(spacing: 4) {
-            ForEach(0..<min(count, 5), id: \.self) { dot in
-                Circle().fill(ink.opacity(dot == min(index, 4) ? 1 : 0.3)).frame(width: 5, height: 5)
-            }
-        }
-        .padding(.leading, 6)
-        .offset(y: 24)
-        .accessibilityElement()
-        .accessibilityLabel("Request \(index + 1) of \(count)")
     }
 
     /// High-risk questions need a second, deliberate confirmation.
@@ -349,5 +332,32 @@ private struct FullQuestion: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// The second, deliberate tap for a high-risk choice: the option on a clear glass pill instead
+/// of the system's solid red button. Closing it cancels.
+private struct ConfirmChoice: View {
+    let label: String
+    let confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        VStack(spacing: 14) {
+            Text("Confirm “\(label)”?")
+                .font(.system(size: 16, weight: .bold))
+                .multilineTextAlignment(.center)
+            Button(action: confirm) {
+                Text(label)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .glassEffect(.clear.tint(.white.opacity(0.18)), in: shape)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } } }
     }
 }

@@ -315,7 +315,7 @@ extension WatchTheme {
         font: .rounded, icons: IconStyle(mac: .laptop), weather: .cloudy
     )
 
-    /// Deep navy with stars, a moon in the corner and now and then a shooting star, serif type.
+    /// Deep navy with stars, a moon in the corner and now and then a shooting star.
     public static let midNight = WatchTheme(
         id: "onair.mid-night", name: "Mid night",
         colors: Palette(
@@ -331,7 +331,7 @@ extension WatchTheme {
                             sky: ["#050A1F", "#0E1B47", "#2A4188"]),
             activity: ["#AFC3FF", "#6C8CFF", "#FFFFFF"]
         ),
-        font: .serif, icons: IconStyle(mac: .display), weather: .night
+        font: .rounded, icons: IconStyle(mac: .display), weather: .night
     )
 
     /// A storm cell over violet skies: it glows from inside, then lightning, yellow accents.
