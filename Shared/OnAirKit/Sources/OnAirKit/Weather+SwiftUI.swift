@@ -121,8 +121,8 @@ private struct Seeded {
 
 // MARK: - Cloudy
 
-/// Puffy clouds at three depths drifting across, and a sun that rises in the bottom-left
-/// corner, crosses the top and sets in the bottom-right, warming the sky and the cloud edges.
+/// Puffy clouds at three depths drifting across, and a sun that orbits on a circle, rising from
+/// behind the bottom clouds at the left, crossing the top and setting behind them at the right, warming the sky and the cloud edges.
 private enum Cloudy {
     private struct Cloud {
         let layer: Int
@@ -153,7 +153,12 @@ private enum Cloudy {
         let height = sin(.pi * u)
         let warmth = 1 - pow(height, 0.55)
         let dim = 0.55 + 0.45 * smooth(min(day, 1 - day) / 0.12)
-        let sunX = frame.width * u, sunY = frame.height * (1 - height)
+        // The sun orbits on a circle: it rises from behind the clouds at the bottom-left, peaks near the
+        // top and sets behind the clouds at the bottom-right.
+        let half = frame.width / 2, rise = frame.height * 0.9, peak = frame.height * 0.1
+        let radius = (half * half + rise * rise) / (2 * rise)
+        let swing = acos(1 - rise / radius) * (2 * u - 1)
+        let sunX = half + radius * sin(swing), sunY = peak + radius * (1 - cos(swing))
         let sun = mix([255, 250, 235], [255, 150, 92], warmth)
 
         // Dawn and dusk warm the theme's own sky rather than replacing it.
@@ -163,6 +168,10 @@ private enum Cloudy {
                                            startPoint: .zero, endPoint: CGPoint(x: 0, y: frame.height)))
         blob(context, sunX, sunY, 150, 150, sun, (0.5 + 0.3 * look.clear) * (0.4 + 0.6 * dim))
         blob(context, sunX, sunY, 70, 70, sun, 0.65 + 0.25 * look.clear)
+
+        // The sun itself sits behind the clouds, so they pass in front of it and it sets behind the bottom bank.
+        blob(context, sunX, sunY, 40, 40, sun, 0.5)
+        dot(context, sunX, sunY, 26, sun.opacity(0.95))
 
         let body = mix([238, 243, 250], [255, 206, 170], warmth * 0.8)
         let shade = mix([96, 110, 134], [150, 108, 122], warmth)
@@ -178,14 +187,11 @@ private enum Cloudy {
         }
         clouds.filter { $0.layer == 0 }.forEach(draw)
         clouds.filter { $0.layer > 0 }.forEach(draw)
-        blob(context, 110, frame.height + 4, 210, 62, mix([255, 255, 255], [255, 214, 176], warmth), 0.55)
+        blob(context, 110, frame.height + 4, 210, 62, mix([255, 255, 255], [255, 214, 176], warmth), 0.9)
         if dim < 1 {
             context.fill(Path(CGRect(x: 0, y: 0, width: frame.width, height: frame.height)),
                          with: .color(rgb(10, 16, 34).opacity((1 - dim) * 0.45)))
         }
-        // The sun goes on top so the corner it sits in always shows.
-        blob(context, sunX, sunY, 40, 40, sun, 0.5)
-        dot(context, sunX, sunY, 26, sun.opacity(0.95))
     }
 }
 

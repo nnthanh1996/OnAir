@@ -32,7 +32,7 @@ public struct WatchTheme: Codable, Sendable, Equatable, Identifiable {
 
     /// The weather a theme animates in its sky. The colors still come from the theme's skies.
     public enum Weather: String, Codable, Sendable, CaseIterable {
-        /// Drifting clouds and a sun that rises and sets from the corners.
+        /// Drifting clouds and a sun that orbits behind the clouds.
         case cloudy
         /// Twinkling stars, a moon in the corner, shooting stars.
         case night
@@ -296,7 +296,7 @@ extension WatchTheme {
 // MARK: - Built-in themes
 
 extension WatchTheme {
-    /// Overcast: grey-blue skies with slow clouds, and a sun that rises and sets in the corners.
+    /// Overcast: grey-blue skies with slow clouds, and a sun that orbits behind the clouds.
     public static let cloudy = WatchTheme(
         id: "onair.cloudy", name: "Cloudy",
         colors: Palette(
