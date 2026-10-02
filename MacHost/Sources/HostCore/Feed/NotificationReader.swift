@@ -101,16 +101,29 @@ public struct NotificationReader: Sendable {
                 }
             }
         } catch {
-            throw .unreadable
+            // `isReadableFile` (access(2)) ignores macOS privacy (TCC): without Full Disk Access
+            // the copy itself is what gets refused, so that is the real "no access" signal.
+            throw Self.isPermissionDenied(error) ? .noAccess : .unreadable
         }
 
         var handle: OpaquePointer?
-        guard sqlite3_open_v2(work.appending(path: "db").path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        let opened = sqlite3_open_v2(work.appending(path: "db").path, &handle, SQLITE_OPEN_READONLY, nil)
+        guard opened == SQLITE_OK else {
             sqlite3_close(handle)
-            throw .unreadable
+            throw opened == SQLITE_PERM || opened == SQLITE_AUTH ? .noAccess : .unreadable
         }
         defer { sqlite3_close(handle) }
         return try body(handle)
+    }
+
+    /// A refusal by the file system or privacy controls: Cocoa's no-permission error, or
+    /// EPERM/EACCES directly or as the underlying error.
+    static func isPermissionDenied(_ error: any Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain && ns.code == CocoaError.fileReadNoPermission.rawValue { return true }
+        if ns.domain == NSPOSIXErrorDomain && (ns.code == Int(EPERM) || ns.code == Int(EACCES)) { return true }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? any Error { return isPermissionDenied(underlying) }
+        return false
     }
 
     /// New rows with `rec_id > after`, parsed, grouped, own app excluded.

@@ -117,10 +117,19 @@ public final class Learner {
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true,
                                    attributes: [.posixPermissions: 0o700])
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) // also an older folder
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
-            try encoder.encode(events).write(to: file, options: .atomic)
-            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            let data = try encoder.encode(events)
+            // Created 0600 from the start, then swapped in atomically: never briefly world-readable.
+            let temp = dir.appending(path: ".\(file.lastPathComponent).\(UUID().uuidString).tmp")
+            guard fm.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            guard rename(temp.path, file.path) == 0 else {
+                try? fm.removeItem(at: temp)
+                throw CocoaError(.fileWriteUnknown)
+            }
         } catch {
             lastProblem = "Couldn't save learning history."
         }

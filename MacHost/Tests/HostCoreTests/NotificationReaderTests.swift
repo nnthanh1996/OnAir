@@ -192,4 +192,31 @@ struct NotificationReaderTests {
         sqlite3_close(h)
         #expect(reader(d).hasAccess())
     }
+
+    // MARK: - Privacy refusals (TCC): access(2) says readable, the copy is refused
+
+    @Test func refusedCopyIsNoAccessNotUnreadable() throws {
+        guard getuid() != 0 else { return } // root ignores file modes; nothing to check
+        let d = try NotificationDB.make(in: dir(), rows: [("com.slack", "Ann", "Hi", now.timeIntervalSinceReferenceDate, nil)])
+        // `db` stays readable, so the access(2) pre-check passes; copying the WAL is refused.
+        let wal = d.appending(path: "db-wal")
+        #expect(FileManager.default.createFile(atPath: wal.path, contents: Data(), attributes: [.posixPermissions: 0o000]))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: wal.path) }
+        #expect(FileManager.default.isReadableFile(atPath: d.appending(path: "db").path))
+
+        #expect(throws: NotificationReader.Failure.noAccess) { try reader(d).read(after: 0, now: now) }
+        #expect(throws: NotificationReader.Failure.noAccess) { try reader(d).newestRecId() }
+        // What Permissions' default Full Disk Access check calls: must say denied.
+        #expect(!reader(d).hasAccess())
+    }
+
+    @Test func permissionErrorsAreRecognised() {
+        #expect(NotificationReader.isPermissionDenied(CocoaError(.fileReadNoPermission)))
+        #expect(NotificationReader.isPermissionDenied(NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))))
+        #expect(NotificationReader.isPermissionDenied(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))))
+        #expect(NotificationReader.isPermissionDenied(NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileReadUnknown.rawValue,
+                                                              userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))])))
+        #expect(!NotificationReader.isPermissionDenied(CocoaError(.fileReadCorruptFile)))
+        #expect(!NotificationReader.isPermissionDenied(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))))
+    }
 }

@@ -9,7 +9,7 @@ struct FeedEngineTests {
         -> (FeedEngine, FeedSettings, Learner) {
         let s = FeedSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!)
         s.smartRankingEnabled = smart
-        let l = Learner(file: FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).json"))
+        let l = Learner(file: FileManager.default.temporaryDirectory.appending(path: "learner-\(UUID().uuidString)/feedback.json"))
         let e = FeedEngine(settings: s, reader: NotificationReader(directory: URL(filePath: "/nonexistent")),
                            learner: l, model: model, publish: publish, pollInterval: .seconds(3600))
         return (e, s, l)
@@ -20,7 +20,7 @@ struct FeedEngineTests {
         -> (FeedEngine, FeedSettings, Learner) {
         let s = FeedSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!)
         s.smartRankingEnabled = false
-        let l = Learner(file: FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).json"))
+        let l = Learner(file: FileManager.default.temporaryDirectory.appending(path: "learner-\(UUID().uuidString)/feedback.json"))
         let e = FeedEngine(settings: s, reader: reader, learner: l, model: nil, publish: publish,
                            pollInterval: .seconds(3600), now: { .now }, publishInterval: throttle,
                            appName: { $0 == "com.apple.mail" ? "Mail" : nil })

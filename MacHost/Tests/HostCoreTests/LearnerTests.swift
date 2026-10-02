@@ -10,7 +10,8 @@ final class LearnerClock: @unchecked Sendable {
 
 @MainActor
 struct LearnerTests {
-    func file() -> URL { FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).json") }
+    /// Own folder per test: saving tightens the folder to 0700, which must never hit the shared temp dir.
+    func file() -> URL { FileManager.default.temporaryDirectory.appending(path: "learner-\(UUID().uuidString)/feedback.json") }
 
     @Test func quietUntilEnoughEvents() {
         let c = LearnerClock(); let l = Learner(file: file(), now: c.now)
@@ -54,5 +55,19 @@ struct LearnerTests {
         #expect(l.bias(for: "mail|bob") == 0)
         let attrs = try FileManager.default.attributesOfItem(atPath: f.path)
         #expect((attrs[.posixPermissions] as? Int) == 0o600)
+    }
+
+    @Test func saveTightensAnExistingFolderAndLeavesNoTempFiles() throws {
+        let f = file(); let dir = f.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let l = Learner(file: f)
+        l.record(key: "mail|", signal: .important)
+        l.record(key: "mail|", signal: .dismissed)
+        let dirMode = try FileManager.default.attributesOfItem(atPath: dir.path)[.posixPermissions] as? Int
+        let fileMode = try FileManager.default.attributesOfItem(atPath: f.path)[.posixPermissions] as? Int
+        #expect(dirMode == 0o700 && fileMode == 0o600)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["feedback.json"])
+        #expect(Learner(file: f).eventCount == 2 && l.lastProblem == nil)
     }
 }
