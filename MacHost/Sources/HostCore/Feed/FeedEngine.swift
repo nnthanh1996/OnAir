@@ -86,13 +86,15 @@ public final class FeedEngine {
     // MARK: - Lifecycle
 
     /// Starts the notification poller and subscribes to approvals and agent activity.
-    /// Calling it again restarts everything.
+    /// Calling it again restarts everything. Approvals no longer pending in `hub` (answered while
+    /// the engine was stopped) are dropped first.
     public func start(hub: PromptHub, activity: AgentActivity) {
         stop()
         stopped = false
 
         let prompts = hub.events()
         let pending = hub.pending
+        dropStalePrompts(keeping: Set(pending.map { Self.promptItemID($0.id) }))
         hubTask = Task { [weak self] in
             for prompt in pending { await self?.handle(.posted(prompt)) }
             for await event in prompts {
@@ -128,6 +130,15 @@ public final class FeedEngine {
         publishTask?.cancel(); publishTask = nil
     }
 
+    private func dropStalePrompts(keeping live: Set<String>) {
+        let stale = Set(ranked.map(\.event.id).filter { $0.hasPrefix("prompt:") && !live.contains($0) })
+        guard !stale.isEmpty else { return }
+        ranked.removeAll { stale.contains($0.event.id) }
+        for id in stale { eventApps[id] = nil }
+        Self.log.debug("dropped \(stale.count, privacy: .public) stale approvals")
+        changed()
+    }
+
     var isRunning: Bool { pollTask != nil || hubTask != nil || activityTask != nil }
 
     // MARK: - Poller
@@ -141,9 +152,16 @@ public final class FeedEngine {
 
         let reader = self.reader
         let after = settings.lastRecId
+        // First launch: start from the newest notification, never the whole history. Until the
+        // database is readable (no Full Disk Access) the position stays unsaved, so the seed
+        // happens on the first successful read instead.
+        let seed = !settings.hasStoredPosition
         let at = now()
         let result = await Task.detached { () -> Result<NotificationReader.Batch, NotificationReader.Failure> in
-            Result { () throws(NotificationReader.Failure) in try reader.read(after: after, now: at) }
+            Result { () throws(NotificationReader.Failure) in
+                if seed { return NotificationReader.Batch(events: [], lastRecId: try reader.newestRecId()) }
+                return try reader.read(after: after, now: at)
+            }
         }.value
         guard !Task.isCancelled else { return pollInterval }
 
@@ -158,6 +176,7 @@ public final class FeedEngine {
             failures = 0
             lastStamp = stamp
             settings.lastRecId = batch.lastRecId
+            if seed { Self.log.info("notification position seeded") }
             if !batch.events.isEmpty { await ingest(batch.events) }
             return pollInterval
         }

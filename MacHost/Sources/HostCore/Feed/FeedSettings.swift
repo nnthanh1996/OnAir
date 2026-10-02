@@ -28,6 +28,10 @@ public final class FeedSettings {
         disabledApps = Set(defaults.stringArray(forKey: "feed.disabledApps") ?? [])
     }
 
+    /// Whether a notification resume point was ever saved. False on first launch: the engine then
+    /// starts from the newest notification instead of ingesting the whole history.
+    public var hasStoredPosition: Bool { defaults.object(forKey: "feed.lastRecId") != nil }
+
     public func setApp(_ bundleID: String, enabled: Bool) {
         if enabled {
             disabledApps.remove(bundleID)

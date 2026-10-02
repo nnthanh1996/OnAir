@@ -287,6 +287,7 @@ struct FeedEngineTests {
             (app: "com.tinyspeck.slackmacgap", title: "B", body: "two", delivered: t - 30, raw: nil),
         ])
         let (e, s, _) = testEngine(reader: NotificationReader(directory: dir, tempRoot: dir.appending(path: "tmp")))
+        s.lastRecId = 0 // a saved position: not a first launch
 
         #expect(await e.pollOnce() == .seconds(3600))
         #expect(e.readerProblem == nil && s.lastRecId == 2 && e.items.count == 2)
@@ -299,7 +300,8 @@ struct FeedEngineTests {
     @Test func backoffResetsAfterSuccess() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let (e, _, _) = testEngine(reader: NotificationReader(directory: dir, tempRoot: dir.appending(path: "tmp")))
+        let (e, s, _) = testEngine(reader: NotificationReader(directory: dir, tempRoot: dir.appending(path: "tmp")))
+        s.lastRecId = 0 // a saved position: not a first launch
         #expect(await e.pollOnce() == .seconds(3))
         #expect(await e.pollOnce() == .seconds(6))
         _ = try NotificationDB.make(in: dir, rows: [
@@ -307,6 +309,129 @@ struct FeedEngineTests {
         ])
         #expect(await e.pollOnce() == .seconds(3600))
         #expect(e.readerProblem == nil && e.items.count == 1)
+    }
+
+    @Test func firstLaunchStartsFromTheNewestNotification() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let t = Date.now.timeIntervalSinceReferenceDate
+        _ = try NotificationDB.make(in: dir, rows: [
+            (app: "com.apple.mail", title: "Old A", body: "one", delivered: t - 600, raw: nil),
+            (app: "com.tinyspeck.slackmacgap", title: "Old B", body: "two", delivered: t - 300, raw: nil),
+        ])
+        let (e, s, _) = testEngine(reader: NotificationReader(directory: dir, tempRoot: dir.appending(path: "tmp")))
+        #expect(!s.hasStoredPosition)
+
+        #expect(await e.pollOnce() == .seconds(3600))
+        #expect(s.hasStoredPosition && s.lastRecId == 2)
+        #expect(e.items.isEmpty && e.readerProblem == nil)
+
+        // Only what arrives afterwards reaches the feed.
+        _ = try NotificationDB.make(in: dir, rows: [
+            (app: "com.apple.mail", title: "New", body: "three", delivered: t, raw: nil),
+        ])
+        try FileManager.default.setAttributes([.modificationDate: Date.now + 5], ofItemAtPath: dir.appending(path: "db").path)
+        #expect(await e.pollOnce() == .seconds(3600))
+        #expect(e.items.map(\.title) == ["New"] && s.lastRecId == 3)
+    }
+
+    @Test func firstLaunchWithoutAccessKeepsNoPositionUntilReadable() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (e, s, _) = testEngine(reader: NotificationReader(directory: dir, tempRoot: dir.appending(path: "tmp")))
+
+        #expect(await e.pollOnce() == .seconds(3))
+        #expect(e.readerProblem == .noAccess && s.lastRecId == 0 && !s.hasStoredPosition)
+
+        // Access arrives later (e.g. Full Disk Access granted): seed then, still skipping history.
+        _ = try NotificationDB.make(in: dir, rows: [
+            (app: "com.apple.mail", title: "Old", body: "one", delivered: Date.now.timeIntervalSinceReferenceDate, raw: nil),
+        ])
+        #expect(await e.pollOnce() == .seconds(3600))
+        #expect(e.readerProblem == nil && s.hasStoredPosition && s.lastRecId == 1 && e.items.isEmpty)
+    }
+
+    @Test func savedPositionIsNeverReseeded() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = try NotificationDB.make(in: dir, rows: [
+            (app: "com.apple.mail", title: "A", body: "one", delivered: Date.now.timeIntervalSinceReferenceDate - 60, raw: nil),
+            (app: "com.tinyspeck.slackmacgap", title: "B", body: "two", delivered: Date.now.timeIntervalSinceReferenceDate, raw: nil),
+        ])
+        let (e, s, _) = testEngine(reader: NotificationReader(directory: dir, tempRoot: dir.appending(path: "tmp")))
+        s.lastRecId = 1
+        #expect(await e.pollOnce() == .seconds(3600))
+        #expect(e.items.map(\.title) == ["B"] && s.lastRecId == 2)
+    }
+
+    // MARK: - Restart
+
+    @Test func startDropsApprovalsNoLongerPending() async {
+        let (e, _, _) = testEngine()
+        let hub = PromptHub()
+        let live = Prompt(source: "cli", title: "Still waiting", options: [Option(id: "y", label: "Yes")], expiresAt: .now + 3600)
+        let waiter = Task { await hub.post(live) }
+        #expect(await until { !hub.pending.isEmpty })
+        let staleID = FeedEngine.promptItemID(UUID())
+        let liveID = FeedEngine.promptItemID(live.id)
+        // Left over from before a restart: one answered meanwhile, one still pending, one notification.
+        await e.ingest([ev(staleID, .terminal, kind: .approval, title: "Answered"),
+                        ev(liveID, .terminal, kind: .approval, title: "Still waiting"),
+                        ev("rec:1")])
+        let v = e.version
+
+        e.start(hub: hub, activity: AgentActivity())
+        defer { e.stop() }
+        #expect(!e.items.contains { $0.id == staleID })
+        #expect(e.items.contains { $0.id == liveID } && e.items.contains { $0.id == "rec:1" })
+        #expect(e.version == v + 1)
+        hub.cancel(live.id)
+        _ = await waiter.value
+    }
+
+    @Test func startWithNothingStaleLeavesTheFeedAlone() async {
+        let (e, _, _) = testEngine()
+        await e.ingest([ev("rec:1")])
+        let v = e.version
+        e.start(hub: PromptHub(), activity: AgentActivity())
+        defer { e.stop() }
+        #expect(e.version == v && e.items.map(\.id) == ["rec:1"])
+    }
+
+    // MARK: - Host wiring (end to end through a real SessionRouter, wired as Host does)
+
+    @Test func engineWiredToRouterServesPhonesOnlyAndLearnsFromPhoneFeedback() async {
+        let h = await Harness.paired(watch: true, phone: true)
+        let (e, _, learner) = testEngine(throttle: .zero, publish: { [weak router = h.router] in router?.publishFeed($0) })
+        h.router.feedProvider = { [e] in e.snapshot() }
+        h.router.onFeedback = { [e] id, signal in e.feedback(itemId: id, signal: signal) }
+        e.start(hub: h.hub, activity: AgentActivity())
+        defer { e.stop() }
+
+        func feedIds(_ d: RoleTestDevice) -> [[String]] {
+            d.received.compactMap { if case .feed(_, let items) = $0 { items.map(\.id) } else { nil } }
+        }
+        let prompt = makePrompt()
+        h.hub.postDetached(prompt)
+        let id = FeedEngine.promptItemID(prompt.id)
+        #expect(await eventually { feedIds(h.phone).contains { $0.contains(id) } })
+        #expect(feedIds(h.watch).isEmpty)
+
+        // A phone's sync is answered with the engine's current snapshot.
+        let before = feedIds(h.phone).count
+        h.phone.send(.sync)
+        #expect(await eventually { feedIds(h.phone).count > before })
+        #expect(feedIds(h.phone).last == e.items.map(\.id))
+
+        // Phone ratings reach the learner; a watch's are refused by the router.
+        await e.ingest([ev("rec:1")])
+        h.phone.send(.feedback(itemId: "rec:1", signal: .important))
+        h.watch.send(.feedback(itemId: "rec:1", signal: .important))
+        #expect(await eventually { learner.eventCount == 1 })
+        #expect(await eventually { h.watch.receivedError(code: "wrong_role") })
+        #expect(learner.eventCount == 1)
+        #expect(feedIds(h.watch).isEmpty)
+        h.hub.cancel(prompt.id)
     }
 
     @Test func backoffSchedule() {

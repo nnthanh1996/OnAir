@@ -27,6 +27,13 @@ struct FeedSettingsTests {
         #expect(again.otherAgentsEnabled && again.lastRecId == 42 && again.disabledApps == ["com.slack"])
     }
 
+    @Test func storedPositionIsKnownOnlyOnceSaved() {
+        let (s, d) = make()
+        #expect(!s.hasStoredPosition)
+        s.lastRecId = 0
+        #expect(s.hasStoredPosition && FeedSettings(defaults: d).hasStoredPosition)
+    }
+
     @Test func filtersBySourceAndApp() {
         let (s, _) = make()
         s.setApp("com.slack", enabled: false)

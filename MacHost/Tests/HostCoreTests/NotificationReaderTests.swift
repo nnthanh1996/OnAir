@@ -145,4 +145,51 @@ struct NotificationReaderTests {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
         #expect(throws: NotificationReader.Failure.noAccess) { try reader(d).read(after: 0, now: now) }
     }
+
+    // MARK: - First-launch seed and access check (fixtures only: never the real database)
+
+    @Test func newestRecIdIsTheHighestRowIncludingSkippedOnes() throws {
+        let d = try NotificationDB.make(in: dir(), rows: [
+            ("com.slack", "Ann", "Lunch?", now.timeIntervalSinceReferenceDate - 60, nil),
+            ("com.apple.mail", "Bob", "Invoice", now.timeIntervalSinceReferenceDate - 30, nil),
+            ("com.alannguyen.onair", "Own", "skip", now.timeIntervalSinceReferenceDate, nil),
+            ("x", nil, nil, now.timeIntervalSinceReferenceDate, Data([0xde, 0xad]))])
+        #expect(try reader(d).newestRecId() == 4)
+    }
+
+    @Test func newestRecIdOfAnEmptyDatabaseIsZero() throws {
+        let d = try NotificationDB.make(in: dir(), rows: [])
+        #expect(try reader(d).newestRecId() == 0)
+    }
+
+    @Test func newestRecIdFailures() throws {
+        #expect(throws: NotificationReader.Failure.noAccess) { try reader(dir()).newestRecId() }
+        let d = dir()
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var h: OpaquePointer?
+        sqlite3_open(d.appending(path: "db").path, &h)
+        sqlite3_exec(h, "CREATE TABLE other (x INTEGER);", nil, nil, nil)
+        sqlite3_close(h)
+        #expect(throws: NotificationReader.Failure.schemaChanged) { try reader(d).newestRecId() }
+    }
+
+    @Test func hasAccessFollowsWhetherTheDatabaseCanBeRead() throws {
+        #expect(!reader(dir()).hasAccess())
+        let d = try NotificationDB.make(in: dir(), rows: [("com.slack", "Ann", "Hi", now.timeIntervalSinceReferenceDate, nil)])
+        #expect(reader(d).hasAccess())
+        let url = d.appending(path: "db")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
+        #expect(!reader(d).hasAccess())
+    }
+
+    @Test func aMovedSchemaStillCountsAsAccess() throws {
+        let d = dir()
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var h: OpaquePointer?
+        sqlite3_open(d.appending(path: "db").path, &h)
+        sqlite3_exec(h, "CREATE TABLE other (x INTEGER);", nil, nil, nil)
+        sqlite3_close(h)
+        #expect(reader(d).hasAccess())
+    }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import CoreBluetooth
+import HostCore
 import Observation
 import Security
 
@@ -17,7 +18,7 @@ final class Permissions {
     }
 
     enum Item: String, CaseIterable, Identifiable {
-        case keychain, bluetooth, localNetwork, music
+        case keychain, bluetooth, localNetwork, music, fullDiskAccess
         var id: Self { self }
 
         var title: String {
@@ -26,6 +27,7 @@ final class Permissions {
             case .bluetooth: "Bluetooth"
             case .localNetwork: "Local Network"
             case .music: "Automation: Music"
+            case .fullDiskAccess: "Full Disk Access"
             }
         }
 
@@ -35,6 +37,7 @@ final class Permissions {
             case .bluetooth: "Reaches your watch when Wi‑Fi isn't available"
             case .localNetwork: "Talks to your watch over Wi‑Fi"
             case .music: "Lets approved requests play or pause Music"
+            case .fullDiskAccess: "Lets OnAir read your Mac's notifications so it can rank them for your iPhone."
             }
         }
 
@@ -44,6 +47,7 @@ final class Permissions {
             case .bluetooth: "dot.radiowaves.left.and.right"
             case .localNetwork: "network"
             case .music: "music.note"
+            case .fullDiskAccess: "internaldrive"
             }
         }
 
@@ -54,6 +58,7 @@ final class Permissions {
             case .bluetooth: "Privacy_Bluetooth"
             case .localNetwork: "Privacy_LocalNetwork"
             case .music: "Privacy_Automation"
+            case .fullDiskAccess: "Privacy_AllFiles"
             }
             return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
         }
@@ -78,12 +83,20 @@ final class Permissions {
     @ObservationIgnored private let keychain: () -> KeychainAccess
     @ObservationIgnored private let unlockKeychain: () async -> Void
     @ObservationIgnored private let anyWatchConnected: () -> Bool
+    @ObservationIgnored private let fullDiskAccess: () -> Bool
+    @ObservationIgnored private let touchNotifications: () -> Void
 
+    /// `fullDiskAccess` and `touchNotifications` default to the real notification database;
+    /// tests pass fakes so they never read it.
     init(keychain: @escaping () -> KeychainAccess, unlockKeychain: @escaping () async -> Void,
-         anyWatchConnected: @escaping () -> Bool) {
+         anyWatchConnected: @escaping () -> Bool,
+         fullDiskAccess: @escaping () -> Bool = { NotificationReader().hasAccess() },
+         touchNotifications: @escaping () -> Void = { _ = try? NotificationReader().read(after: .max) }) {
         self.keychain = keychain
         self.unlockKeychain = unlockKeychain
         self.anyWatchConnected = anyWatchConnected
+        self.fullDiskAccess = fullDiskAccess
+        self.touchNotifications = touchNotifications
         refresh()
     }
 
@@ -101,6 +114,7 @@ final class Permissions {
         }
         statuses[.localNetwork] = anyWatchConnected() ? .allowed : .unknown("Shown once a watch connects")
         statuses[.music] = Self.musicStatus(ask: false)
+        statuses[.fullDiskAccess] = fullDiskAccess() ? .allowed : .denied
         signing = Self.currentSigning()
     }
 
@@ -113,6 +127,11 @@ final class Permissions {
         case (.music, .notAsked), (.music, .unknown):
             // Blocks while the consent dialog is up, so off the main actor.
             _ = await Task.detached { Self.musicStatus(ask: true) }.value
+        case (.fullDiskAccess, _):
+            // Trying the database once makes macOS list OnAir under Full Disk Access, so the
+            // user only has to flip its switch.
+            touchNotifications()
+            NSWorkspace.shared.open(item.settingsURL)
         default:
             NSWorkspace.shared.open(item.settingsURL)
         }

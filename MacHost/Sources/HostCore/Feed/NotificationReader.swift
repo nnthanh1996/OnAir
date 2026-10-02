@@ -59,8 +59,33 @@ public struct NotificationReader: Sendable {
         var date: Date
     }
 
-    /// New rows with `rec_id > after`, parsed, grouped, own app excluded.
-    public func read(after: Int64, now: Date = .now) throws(Failure) -> Batch {
+    /// Whether OnAir can read the notification database (Full Disk Access): it exists and a
+    /// read isn't refused. A schema or parse problem still counts as access.
+    public func hasAccess() -> Bool {
+        guard changeStamp() != nil else { return false }
+        do { _ = try read(after: Int64.max) } catch { return error != .noAccess }
+        return true
+    }
+
+    /// The newest `rec_id` in the database (0 when empty): the resume point on first launch, so
+    /// old history isn't ingested.
+    public func newestRecId() throws(Failure) -> Int64 {
+        try withSnapshot { (handle) throws(Failure) -> Int64 in
+            var stmt: OpaquePointer?
+            let sql = "SELECT MAX(\(Self.recIdColumn)) FROM \(Self.recordTable)"
+            let prep = sqlite3_prepare_v2(handle, sql, -1, &stmt, nil)
+            defer { sqlite3_finalize(stmt) }
+            guard prep == SQLITE_OK else {
+                throw (prep == SQLITE_NOTADB || prep == SQLITE_CORRUPT) ? .unreadable : .schemaChanged
+            }
+            guard sqlite3_step(stmt) == SQLITE_ROW else { throw .unreadable }
+            return sqlite3_column_int64(stmt, 0) // NULL (empty table) reads as 0
+        }
+    }
+
+    /// Copies `db` (plus WAL/SHM) to a private temp folder, opens the copy read-only and hands
+    /// the handle to `body`. The copy is removed afterwards.
+    private func withSnapshot<T>(_ body: (OpaquePointer?) throws(Failure) -> T) throws(Failure) -> T {
         let source = directory.appending(path: "db")
         guard FileManager.default.isReadableFile(atPath: source.path) else { throw .noAccess }
 
@@ -85,7 +110,22 @@ public struct NotificationReader: Sendable {
             throw .unreadable
         }
         defer { sqlite3_close(handle) }
+        return try body(handle)
+    }
 
+    /// New rows with `rec_id > after`, parsed, grouped, own app excluded.
+    public func read(after: Int64, now: Date = .now) throws(Failure) -> Batch {
+        let ownBundleID = self.ownBundleID
+        let (rows, lastRecId) = try withSnapshot { (handle) throws(Failure) -> ([Row], Int64) in
+            try Self.rows(in: handle, after: after, now: now, ownBundleID: ownBundleID)
+        }
+        return Batch(events: group(rows), lastRecId: lastRecId)
+    }
+
+    /// Rows with `rec_id > after` (own app and unparseable rows skipped) and the highest
+    /// `rec_id` seen, skipped rows included.
+    private static func rows(in handle: OpaquePointer?, after: Int64, now: Date,
+                             ownBundleID: String) throws(Failure) -> ([Row], Int64) {
         let sql = """
         SELECT r.\(Self.recIdColumn), a.\(Self.identifierColumn), r.\(Self.dataColumn), r.\(Self.deliveredColumn) \
         FROM \(Self.recordTable) r LEFT JOIN \(Self.appTable) a ON a.\(Self.appIdColumn) = r.\(Self.recAppIdColumn) \
@@ -123,7 +163,11 @@ public struct NotificationReader: Sendable {
             rows.append(Row(recId: recId, bundleID: bundle, sender: subt ?? (titl.isEmpty ? nil : titl),
                             title: titl, body: body, date: date))
         }
+        return (rows, lastRecId)
+    }
 
+    /// Folds bursts from the same app and sender within `groupingWindow` into one event.
+    private func group(_ rows: [Row]) -> [ActivityEvent] {
         var events: [ActivityEvent] = []
         var i = 0
         while i < rows.count {
@@ -140,6 +184,6 @@ public struct NotificationReader: Sendable {
                                         title: last.title, body: last.body, date: last.date, grouped: count))
             i = j
         }
-        return Batch(events: events, lastRecId: lastRecId)
+        return events
     }
 }

@@ -27,6 +27,15 @@ final class Host {
     let pushSettings = PushSettings()
     let agentSettings = AgentSettings()
     let openClawSettings = OpenClawSettings()
+    let feedSettings = FeedSettings()
+    /// Feedback from the phone (important / not important), kept on disk.
+    let learner = Learner(file: Host.learnerFile)
+    /// Ranked activity for the phone. Built in `init`; it publishes through the router once
+    /// that exists (after the Keychain unlock), and sends nothing before.
+    @ObservationIgnored private(set) lazy var feed = FeedEngine(
+        settings: feedSettings, reader: NotificationReader(), learner: learner, model: FoundationModelsRanking(),
+        publish: { [weak self] in self?.router?.publishFeed($0) }
+    )
     /// Operator connection to a local OpenClaw gateway (approvals bridge, optional voice brain).
     private(set) var openClaw: OpenClawGateway?
     private(set) var pushNotifier: PushNotifier?
@@ -54,6 +63,11 @@ final class Host {
     init() {
         NSApplication.shared.setActivationPolicy(.accessory) // menu bar only, no Dock icon
         localSocket = LocalSocketServer(hub: hub, activity: activity)
+        _ = feed // build the engine now; it starts with the router
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.feed.stop() }
+        }
         Task { [localSocket] in
             do { try await localSocket.start() } catch { errors.append("Local socket failed: \(error)") }
         }
@@ -140,6 +154,10 @@ final class Host {
             }
             return try await backend.propose(request, shortcuts: shortcuts)
         })
+        // The feed: phones get a snapshot on sync and every (throttled) change; ratings train it.
+        let feed = feed
+        router.feedProvider = { [feed] in feed.snapshot() }
+        router.onFeedback = { [feed] id, signal in feed.feedback(itemId: id, signal: signal) }
         router.askHandler = { [weak self] text in
             if agentSettings.kind == .openClaw {
                 guard let openClaw = self?.openClaw else { return (false, "OpenClaw isn't set up on this Mac") }
@@ -149,6 +167,7 @@ final class Host {
         }
         applyOpenClawSettings()
         router.start()
+        feed.start(hub: hub, activity: activity)
         pushNotifier.start()
         bluetooth.start()
         listening = Task {
@@ -177,6 +196,7 @@ final class Host {
     }
 
     private static let wifiPortKey = "wifiPort"
+    static let learnerFile = URL.applicationSupportDirectory.appending(path: "OnAir/feedback.json")
 
     func revoke(_ device: Device) {
         do { try router?.revoke(device.keyId) } catch { errors.append("Could not remove \(device.name): \(error)") }
