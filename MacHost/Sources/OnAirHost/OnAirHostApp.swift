@@ -46,7 +46,7 @@ final class Host {
     /// Short fingerprint of this Mac's key, as watches and the iPhone app show it.
     private(set) var macFingerprint: String?
     private(set) var keychain = KeychainAccess.notNeeded
-    /// Keychain and privacy permissions, for the Settings › Permissions pane.
+    /// Keychain and privacy permissions, for the Preferences › Permissions section.
     @ObservationIgnored private(set) lazy var permissions = Permissions(
         keychain: { [weak self] in self?.keychain ?? .notNeeded },
         unlockKeychain: { [weak self] in await self?.unlock() },
@@ -61,7 +61,6 @@ final class Host {
     @ObservationIgnored private var listening: Task<Void, Never>?
 
     init() {
-        NSApplication.shared.setActivationPolicy(.accessory) // menu bar only, no Dock icon
         localSocket = LocalSocketServer(hub: hub, activity: activity)
         _ = feed // build the engine now; it starts with the router
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
@@ -207,11 +206,19 @@ final class Host {
 struct OnAirHostApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var host: Host
+    @State private var windowState = MainWindowState()
+    @State private var windowPolicy: WindowPolicy
 
     init() {
         // Before anything reads its settings.
         Self.adoptSettingsFromWatchClaw()
-        _host = State(initialValue: Host())
+        let host = Host()
+        let policy = WindowPolicy(settings: host.feedSettings)
+        // Menu bar only until the main window opens (Info.plist's LSUIElement keeps launch at
+        // login from flashing a Dock icon; the policy flips at runtime).
+        policy.applyAtLaunch()
+        _host = State(initialValue: host)
+        _windowPolicy = State(initialValue: policy)
     }
 
     /// Settings kept under the app's earlier name (WatchClaw: APNs IDs, OpenClaw URL, the last
@@ -233,16 +240,24 @@ struct OnAirHostApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("OnAir Settings", id: SettingsView.windowID) {
-            SettingsView(host: host)
+        Window("OnAir", id: MainWindow.windowID) {
+            MainWindow(host: host, state: windowState, policy: windowPolicy)
         }
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 720, height: 520)
+        .defaultSize(width: 900, height: 600)
+        // Shown at launch only when OnAir doesn't stay in the menu bar; never restored.
+        .defaultLaunchBehavior(host.feedSettings.keepInMenuBar ? .suppressed : .presented)
+        .restorationBehavior(.disabled)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                PreferencesCommand(state: windowState)
+            }
+        }
     }
 }
 
-/// Opening the app again while it runs (Spotlight, Finder, `open`) shows Settings, where pairing
-/// is too. The menu bar icon is the only other way in, and macOS hides icons that don't fit
+/// Opening the app again while it runs (Spotlight, Finder, `open`) shows the main window, where
+/// pairing is too. The menu bar icon is the only other way in, and macOS hides icons that don't fit
 /// beside the notch.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -254,7 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// The menu bar icon. It exists from launch, so it hands the app delegate a way to open Settings.
+/// The menu bar icon. It exists from launch, so it hands the app delegate a way to open the main window.
 private struct MenuBarLabel: View {
     let host: Host
     let appDelegate: AppDelegate
@@ -264,7 +279,7 @@ private struct MenuBarLabel: View {
         Image(systemName: host.hub.pending.isEmpty ? "applewatch" : "applewatch.radiowaves.left.and.right")
             .onAppear {
                 appDelegate.onReopen = {
-                    openWindow(id: SettingsView.windowID)
+                    openWindow(id: MainWindow.windowID)
                     NSApplication.shared.activate()
                 }
             }

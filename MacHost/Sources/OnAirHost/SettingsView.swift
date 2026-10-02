@@ -3,81 +3,38 @@ import HostCore
 import SwiftUI
 import OnAirKit
 
-/// OnAir's settings, laid out like System Settings: a sidebar of sections, grouped forms.
-struct SettingsView: View {
-    static let windowID = "settings"
+/// The sections of OnAir's settings. They show as tabs in the main window's Preferences pane
+/// until the Preferences form replaces them.
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case watches, voice, openClaw, notifications, permissions, about
+    var id: Self { self }
 
-    let host: Host
-    @State private var pane: Pane? = .watches
-
-    enum Pane: String, CaseIterable, Identifiable {
-        case watches, voice, openClaw, notifications, permissions, about
-        var id: Self { self }
-
-        var title: String {
-            switch self {
-            case .watches: "Watches"
-            case .voice: "Voice Requests"
-            case .openClaw: "OpenClaw"
-            case .notifications: "Notifications"
-            case .permissions: "Permissions"
-            case .about: "About"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .watches: "applewatch"
-            case .voice: "waveform"
-            case .openClaw: "terminal"
-            case .notifications: "bell.badge"
-            case .permissions: "hand.raised.fill"
-            case .about: "info.circle"
-            }
-        }
-
-        var tint: Color {
-            switch self {
-            case .watches: .orange
-            case .voice: .purple
-            case .openClaw: .gray
-            case .notifications: .red
-            case .permissions: .blue
-            case .about: .gray
-            }
+    var title: String {
+        switch self {
+        case .watches: "Watches"
+        case .voice: "Voice Requests"
+        case .openClaw: "OpenClaw"
+        case .notifications: "Notifications"
+        case .permissions: "Permissions"
+        case .about: "About"
         }
     }
+}
+
+/// One settings section's content.
+struct SettingsSectionContent: View {
+    let host: Host
+    let section: SettingsSection
 
     var body: some View {
-        NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { pane in
-                Label {
-                    Text(pane.title)
-                } icon: {
-                    Image(systemName: pane.symbol)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(pane.tint.gradient, in: .rect(cornerRadius: 5))
-                }
-                .tag(pane)
-            }
-            .navigationSplitViewColumnWidth(200)
-        } detail: {
-            Group {
-                switch pane ?? .watches {
-                case .watches: WatchesPane(host: host)
-                case .voice: VoicePane(settings: host.agentSettings)
-                case .openClaw: OpenClawPane(host: host)
-                case .notifications: NotificationsPane(host: host, settings: host.pushSettings)
-                case .permissions: PermissionsPane(permissions: host.permissions)
-                case .about: AboutPane(host: host)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle((pane ?? .watches).title)
+        switch section {
+        case .watches: WatchesPane(host: host)
+        case .voice: VoicePane(settings: host.agentSettings)
+        case .openClaw: OpenClawPane(host: host)
+        case .notifications: NotificationsPane(host: host, settings: host.pushSettings)
+        case .permissions: PermissionsPane(permissions: host.permissions)
+        case .about: AboutPane(host: host)
         }
-        .frame(minWidth: 640, minHeight: 440)
     }
 }
 

@@ -32,6 +32,8 @@ public final class SessionRouter {
 
     /// Paired devices with an authenticated session right now, and the link each uses.
     public private(set) var connected: [String: LinkKind] = [:]
+    /// When each device last connected, changed link or dropped, since OnAir started.
+    public private(set) var lastSeen: [String: Date] = [:]
 
     @ObservationIgnored private let identity: Identity
     @ObservationIgnored private let hub: PromptHub
@@ -105,7 +107,10 @@ public final class SessionRouter {
         for session in sessions.values where session.isOpen {
             if let keyId = session.deviceKeyId { now[keyId] = session.channel.kind }
         }
-        if now != connected { connected = now }
+        if now != connected {
+            lastSeen = ConnectionSummary.updatedLastSeen(lastSeen, before: connected, after: now, now: .now)
+            connected = now
+        }
     }
 
     /// Whether the device has an authenticated session right now (so it sees prompts live).
