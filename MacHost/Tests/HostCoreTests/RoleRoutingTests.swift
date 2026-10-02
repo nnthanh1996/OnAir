@@ -1,0 +1,160 @@
+import CryptoKit
+import Foundation
+import Testing
+import OnAirKit
+@testable import HostCore
+
+/// In-memory transport: records every Frame the Mac sends, verified against the Mac's key.
+@MainActor
+final class MemoryChannel: FrameChannel {
+    let kind: LinkKind = .wifi
+    private(set) var sent: [Data] = []
+    func send(_ data: Data, then: (@Sendable () -> Void)?) { sent.append(data); then?() }
+    func close() {}
+}
+
+/// Plays one device (watch or phone) against a router over a MemoryChannel.
+@MainActor
+final class RoleTestDevice {
+    let key = P256.Signing.PrivateKey()
+    let channel = MemoryChannel()
+    let session: SessionRouter.Session
+    let router: SessionRouter
+    let macKey: P256.Signing.PublicKey
+
+    init(router: SessionRouter, macKey: P256.Signing.PublicKey) {
+        self.router = router
+        self.macKey = macKey
+        session = router.open(channel)
+    }
+
+    var received: [Message] {
+        channel.sent.compactMap { data in
+            try? Frame.decode(data).open { [macKey] in $0 == macKey.keyId ? macKey : nil }.message
+        }
+    }
+
+    func send(_ message: Message) {
+        guard let frame = try? Frame.seal(message, keyId: key.publicKey.keyId, sign: { try key.signature(for: $0) }),
+              let data = try? frame.encoded() else { return }
+        Task { await router.receive(data, from: session) }
+    }
+
+    func register(role: DeviceRole, token: String) {
+        send(.register(publicKey: key.publicKey.x963Representation, deviceName: "Test \(role)",
+                       pairingToken: token, apnsToken: nil, role: role))
+    }
+
+    func receivedError(code: String) -> Bool {
+        received.contains { if case .error(let c, _) = $0 { c == code } else { false } }
+    }
+}
+
+extension PromptHub {
+    func postDetached(_ prompt: Prompt) { Task { _ = await post(prompt) } }
+}
+
+@MainActor
+struct Harness {
+    let identity = Identity(privateKey: P256.Signing.PrivateKey())
+    let hub = PromptHub()
+    let registry = DeviceRegistry(fileURL: FileManager.default.temporaryDirectory
+        .appending(path: "wc-roles-\(UUID().uuidString)/devices.json"))
+    let pairing: Pairing
+    let router: SessionRouter
+    var watch: RoleTestDevice!
+    var phone: RoleTestDevice!
+
+    init() {
+        pairing = Pairing(identity: identity, port: 0)
+        router = SessionRouter(identity: identity, hub: hub, registry: registry, pairing: pairing)
+        router.start()
+    }
+
+    func connect(role: DeviceRole) async -> RoleTestDevice {
+        let device = registerNewDevice(role: role)
+        _ = await eventually { pairing.awaitingApproval != nil }
+        pairing.decide(true)
+        _ = await eventually { device.received.contains(.registered) }
+        return device
+    }
+
+    func registerNewDevice(role: DeviceRole) -> RoleTestDevice {
+        let device = RoleTestDevice(router: router, macKey: identity.publicKey)
+        device.register(role: role, token: pairing.offer?.token ?? pairing.begin().token)
+        return device
+    }
+
+    static func paired(watch: Bool, phone: Bool) async -> Harness {
+        var h = Harness()
+        if watch { h.watch = await h.connect(role: .watch) }
+        if phone { h.phone = await h.connect(role: .phone) }
+        return h
+    }
+}
+
+@MainActor
+struct RoleRoutingTests {
+    @Test func oldDevicesJSONLoadsAsWatch() throws {
+        let json = #"[{"keyId":"k","name":"W","publicKey":"AQ==","pairedAt":0}]"#
+        let devices = try JSONDecoder().decode([Device].self, from: Data(json.utf8))
+        #expect(devices[0].role == .watch)
+    }
+
+    @Test func promptsGoToWatchesOnly() async {
+        let h = await Harness.paired(watch: true, phone: true)
+        h.hub.postDetached(makePrompt())
+        #expect(await eventually { h.watch.received.contains { if case .prompt = $0 { true } else { false } } })
+        #expect(!h.phone.received.contains { if case .prompt = $0 { true } else { false } })
+    }
+
+    @Test func feedGoesToPhonesOnly() async {
+        let h = await Harness.paired(watch: true, phone: true)
+        h.router.publishFeed(.feed(version: 1, items: []))
+        #expect(await eventually { h.phone.received.contains(.feed(version: 1, items: [])) })
+        #expect(!h.watch.received.contains(.feed(version: 1, items: [])))
+    }
+
+    @Test func phoneSyncReturnsFeedEvenWhenEmpty() async {
+        let h = await Harness.paired(watch: false, phone: true)
+        h.router.feedProvider = { .feed(version: 0, items: []) }
+        h.phone.send(.sync)
+        #expect(await eventually { h.phone.received.contains(.feed(version: 0, items: [])) })
+    }
+
+    @Test func watchSyncNeverGetsFeed() async {
+        let h = await Harness.paired(watch: true, phone: false)
+        h.router.feedProvider = { .feed(version: 9, items: []) }
+        h.watch.send(.sync)
+        _ = await eventually { h.watch.received.contains { if case .activity = $0 { true } else { false } } }
+        #expect(!h.watch.received.contains(.feed(version: 9, items: [])))
+    }
+
+    @Test func feedbackFromPhoneIsDeliveredFromWatchRefused() async {
+        let h = await Harness.paired(watch: true, phone: true)
+        var got: [(String, FeedSignal)] = []
+        h.router.onFeedback = { got.append(($0, $1)) }
+        h.phone.send(.feedback(itemId: "gone", signal: .important)) // unknown/aged-out id is still just forwarded
+        h.watch.send(.feedback(itemId: "a", signal: .important))
+        #expect(await eventually { got.count == 1 })
+        #expect(await eventually { h.watch.received.contains { if case .error(let c, _) = $0 { c == "wrong_role" } else { false } } })
+        #expect(got[0].0 == "gone")
+    }
+
+    @Test func phoneCannotAnswerApprovals() async {
+        let h = await Harness.paired(watch: false, phone: true)
+        let p = makePrompt(); h.hub.postDetached(p)
+        h.phone.send(.choose(promptId: p.id, optionId: "1"))
+        #expect(await eventually { h.phone.received.contains { if case .error(let c, _) = $0 { c == "wrong_role" } else { false } } })
+        #expect(h.hub.pending.map(\.id) == [p.id])
+    }
+
+    @Test func phoneGetsWatchCodeAndSecondRegistrationNeedsItsOwnApproval() async {
+        let h = await Harness.paired(watch: false, phone: true)
+        h.phone.send(.watchCodeRequest)
+        #expect(await eventually { h.phone.received.contains { if case .watchCode = $0 { true } else { false } } })
+        // Two registrations at once: the second is refused while the first approval is pending.
+        let first = h.registerNewDevice(role: .watch), second = h.registerNewDevice(role: .watch)
+        #expect(await eventually { second.receivedError(code: "pairing_busy") || first.receivedError(code: "pairing_busy") })
+    }
+}
