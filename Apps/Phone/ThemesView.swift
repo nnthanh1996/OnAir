@@ -54,6 +54,8 @@ struct ThemesView: View {
                         .foregroundStyle(preview.ink)
                 }
                 .environment(\.skyStyle, preview) // the window shows the theme's own sky
+                // Only the chosen window moves: a grid of live skies under glass costs a frame budget.
+                .environment(\.weatherPaused, !selected)
                 VStack(spacing: 3) {
                     HStack(spacing: 6) {
                         Text(theme.name).font(.headline).lineLimit(1)

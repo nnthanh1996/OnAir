@@ -56,9 +56,11 @@ struct WatchStatusView: View {
 
     var body: some View {
         SkyScreen(theme: theme, state: connected ? .listening : .offline) {
-            // Refresh countdowns and drop expired questions without waiting for the watch.
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let waiting = snapshot.pending.filter { $0.expiresAt > context.date }
+            // Drop expired questions without waiting for the watch: redrawn as each one expires
+            // rather than every second (the countdowns tick by themselves).
+            TimelineView(.explicit(snapshot.pending.map(\.expiresAt))) { _ in
+                let now = Date.now
+                let waiting = snapshot.pending.filter { $0.expiresAt > now }
                 // A list, for the swipe action; rows are transparent so the sky shows.
                 List {
                     row { hero(waiting: waiting.count) }

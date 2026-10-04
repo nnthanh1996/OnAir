@@ -257,7 +257,8 @@ struct OptionWheel: View {
         .focusable()
         .focused($crownFocused)
         .focusEffectDisabled()
-        .digitalCrownRotation($crown, from: 0, through: Double(options.count - 1), by: 1,
+        // Clamped: a question without options must not hand the crown an inverted range (a trap).
+        .digitalCrownRotation($crown, from: 0, through: Double(max(options.count - 1, 0)), by: 1,
                               sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
         .digitalCrownAccessory(.hidden) // CrownIndicator replaces the system's indicator
         .onAppear { crownFocused = true }

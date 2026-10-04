@@ -230,7 +230,9 @@ final class WatchModel {
     }
 
     /// Drops prompts whose deadline passed while no `promptClosed` arrived (e.g. offline).
+    /// Called every second: mutating `prompts` even with nothing to drop redraws every screen that reads it.
     func pruneExpired(now: Date = .now) {
+        guard prompts.contains(where: { $0.expiresAt <= now }) else { return }
         prompts.removeAll { $0.expiresAt <= now }
     }
 }
