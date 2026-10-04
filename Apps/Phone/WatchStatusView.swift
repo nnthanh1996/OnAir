@@ -79,14 +79,6 @@ struct WatchStatusView: View {
                                 .tint(.red)
                             }
                     }
-                    if !live {
-                        row {
-                            Text("As of \(snapshot.updatedAt, style: .relative) ago. Open OnAir on your watch for live status.")
-                                .font(.footnote).opacity(0.8)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
                     row {
                         Text(waiting.isEmpty ? "WAITING FOR YOUR ANSWER" : "WAITING FOR YOUR ANSWER · \(waiting.count)")
                             .font(.footnote.weight(.semibold)).opacity(0.8)
@@ -105,16 +97,16 @@ struct WatchStatusView: View {
                 .scrollContentBackground(.hidden)
                 .listRowSpacing(0)
             }
-        }
-        .safeAreaInset(edge: .bottom) {
-            Button(action: pairAnother) {
-                Label("Pair with a different Mac", systemImage: "arrow.triangle.2.circlepath")
-                    .frame(maxWidth: .infinity)
+            // Inside the sky, so the button takes its glass and ink.
+            .safeAreaInset(edge: .bottom) {
+                Button(action: pairAnother) {
+                    Label("Pair with a different Mac", systemImage: "arrow.triangle.2.circlepath")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.cabinGlass)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
             }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 8)
         }
         .alert("Unpair your watch?", isPresented: $confirmingUnpair) {
             Button("Unpair", role: .destructive, action: unpair)
@@ -136,11 +128,18 @@ struct WatchStatusView: View {
     private func hero(waiting: Int) -> some View {
         let (title, detail) = describe(waiting: waiting)
         return VStack(spacing: 16) {
-            OnAirChip(live: connected)
+            // On air only when that's true now: a snapshot from a closed watch app is last known.
+            OnAirChip(live: connected && live)
             Porthole(width: 132) {}
             VStack(spacing: 4) {
                 Text(title).font(.title.weight(.semibold))
                 if let detail { Text(detail).font(.subheadline).opacity(0.85) }
+                if !live {
+                    // A clock time, like the Activity tab: a relative one ticks every second.
+                    Text("As of \(snapshot.updatedAt, format: .dateTime.hour().minute()) · Open OnAir on your watch for live status")
+                        .font(.footnote).opacity(0.75)
+                        .padding(.top, 4)
+                }
             }
             .multilineTextAlignment(.center)
         }

@@ -310,7 +310,10 @@ public final class MacSession {
     private func forgetMac(notice message: String?) {
         mac = nil
         defaults.removeObject(forKey: Self.macDefaultsKey)
-        loop = nil // the loop ends at its next turn, since `mac` changed
+        // Cancelled, not just dropped: a loop left sleeping out its backoff would wake up beside
+        // the new one if this same Mac is paired again meanwhile, and run a second session.
+        loop?.cancel()
+        loop = nil
         onForgotten?()
         status = .unpaired
         notice = message

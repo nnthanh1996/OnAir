@@ -77,6 +77,9 @@ struct MainWindow: View {
             }
         }
         .environment(\.skyStyle, Self.style)
+        // The sky is always a light Cloudy day: in Dark mode the system's white text and dark
+        // controls would sit on pale glass. Applies to this window only, not the menu bar panel.
+        .preferredColorScheme(.light)
         .frame(minWidth: 760, minHeight: 520)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar(removing: .title)

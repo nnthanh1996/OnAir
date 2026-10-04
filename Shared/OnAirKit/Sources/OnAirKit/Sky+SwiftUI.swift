@@ -241,6 +241,21 @@ extension View {
     public func cabinGlass<S: InsettableShape>(in shape: S) -> some View {
         modifier(CabinGlass(shape: shape))
     }
+
+    /// A soft shade under light ink, so text stays readable where it crosses the pale cloud
+    /// bank. Dark ink, on a pale sky, needs none.
+    public func inkShade() -> some View {
+        modifier(InkShade())
+    }
+}
+
+private struct InkShade: ViewModifier {
+    @Environment(\.skyStyle) private var style
+
+    func body(content: Content) -> some View {
+        let sky = style.sky
+        content.shadow(color: sky.darkText ? .clear : sky.top.darkened(0.5).color.opacity(0.55), radius: 3, y: 1)
+    }
 }
 
 private struct CabinGlass<S: InsettableShape>: ViewModifier {

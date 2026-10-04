@@ -146,8 +146,8 @@ struct PairingView: View {
                 .padding(.bottom, 24)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom) { actions } // inside the sky, for the glass and ink
         }
-        .safeAreaInset(edge: .bottom) { actions }
         .sheet(isPresented: $scanning) {
             QRScanner { link in
                 scanning = false
@@ -187,7 +187,7 @@ struct PairingView: View {
             } label: {
                 Label("Paste a pairing link", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.cabinGlass)
         }
         .controlSize(.large)
         .padding(.horizontal, 24)

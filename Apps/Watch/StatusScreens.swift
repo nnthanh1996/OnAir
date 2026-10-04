@@ -22,12 +22,14 @@ struct StatusScreen: View {
             }
             Text(title)
                 .font(.system(size: 16, weight: .semibold))
+                .inkShade()
             if let detail {
                 Text(detail)
                     .font(.system(size: 11))
                     .opacity(0.8)
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
+                    .inkShade()
             }
         }
         .foregroundStyle(style.ink)
@@ -104,8 +106,8 @@ struct SentScreen: View {
                     .stroke(style.ink, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
                     .frame(width: 26, height: 19)
             }
-            Text("Sent").font(.system(size: 16, weight: .semibold))
-            Text(label).font(.system(size: 11)).opacity(0.8).lineLimit(2).multilineTextAlignment(.center)
+            Text("Sent").font(.system(size: 16, weight: .semibold)).inkShade()
+            Text(label).font(.system(size: 11)).opacity(0.8).lineLimit(2).multilineTextAlignment(.center).inkShade()
         }
         .foregroundStyle(style.ink)
         .padding(.horizontal, 14)
@@ -133,13 +135,14 @@ struct NotSentScreen: View {
                     .foregroundStyle(Color(red: 1, green: 0.84, blue: 0.42))
                     .shadow(color: Color(red: 1, green: 0.27, blue: 0.23).opacity(0.8), radius: 8)
             }
-            Text("Not sent").font(.system(size: 16, weight: .semibold))
+            Text("Not sent").font(.system(size: 16, weight: .semibold)).inkShade()
             Text("Your Mac isn't reachable. “\(label)” is still waiting.")
                 .font(.system(size: 11))
                 .opacity(0.8)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
+                .inkShade()
             Spacer(minLength: 0)
             Button(action: retry) {
                 Label("Try again", systemImage: "arrow.clockwise").font(.system(size: 13, weight: .semibold))

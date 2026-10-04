@@ -144,9 +144,7 @@ struct DevicesList: View {
                         Text(device.name.isEmpty ? (isPhone ? "Unnamed iPhone" : "Unnamed watch") : device.name)
                         HStack(spacing: 5) {
                             Circle().fill(link == nil ? Color.gray : Color.green).frame(width: 7, height: 7)
-                            if !compact { Text(isPhone ? "iPhone ·" : "Watch ·") }
-                            Text(link.map { "Connected · \($0.rawValue)" } ?? "Not connected")
-                            if !compact, link == nil { lastSeen(device) }
+                            detail(device, link: link)
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -162,13 +160,16 @@ struct DevicesList: View {
         }
     }
 
-    @ViewBuilder
-    private func lastSeen(_ device: Device) -> some View {
+    /// One line of text, so the dots sit evenly and a narrow card wraps it as a sentence.
+    private func detail(_ device: Device, link: LinkKind?) -> Text {
+        let state = Text(link.map { "Connected · \($0.rawValue)" } ?? "Not connected")
+        guard !compact else { return state }
+        let kind = device.role == .phone ? "iPhone" : "Watch"
+        guard link == nil else { return Text("\(kind) · \(state)") }
         if let date = host.router?.lastSeen[device.keyId] {
-            Text("· last seen \(date, style: .relative) ago")
-        } else {
-            Text("· not seen since OnAir started")
+            return Text("\(kind) · \(state) · last seen \(date, style: .relative) ago")
         }
+        return Text("\(kind) · \(state) · not seen since OnAir started")
     }
 }
 
