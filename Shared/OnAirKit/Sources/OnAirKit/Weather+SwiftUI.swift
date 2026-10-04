@@ -15,42 +15,66 @@ struct WeatherScene: View {
     var logicalWidth = SceneFrame.logicalWidth
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A dimmed always-on watch face shows a still sky rather than redrawing it.
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.weatherPaused) private var weatherPaused
 
     var body: some View {
-        Group {
-            switch weather {
-            case .cloudy: scene(Cloudy.draw)
-            case .night: scene(Night.draw)
-            case .thunder: scene(Thunder.draw)
-            case .rain:
-                // The fine mist on the glass never moves, so it is drawn once, between the sky behind
-                // the pane and the drops that land and slide over it (more of them on a whole screen).
-                let density = windowed ? 1.0 : 2.2
-                ZStack {
-                    scene(Rain.draw)
-                    RainGlass().opacity(Rain.glassOpacity(Look(state: state, animated: !reduceMotion)))
-                    scene { Rain.drops($0, $1, $2, $3, density: density) }
-                }
-            }
+        // One clock for every layer of the scene, so rain and its drops share each frame.
+        TimelineView(.animation(minimumInterval: 1 / weather.frameRate,
+                                paused: reduceMotion || isLuminanceReduced || weatherPaused)) { timeline in
+            // Reduce Motion: one still, pleasant moment instead of motion and flashes.
+            let time = reduceMotion ? 40 : timeline.date.timeIntervalSinceReferenceDate
+            layers(time, Look(state: state, animated: !reduceMotion))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func scene(_ draw: @escaping (GraphicsContext, SceneFrame, Double, Look) -> Void) -> some View {
-        // 30 fps is plenty for soft light and slow drift, and kinder to the watch's battery.
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
-            Canvas { context, size in
-                guard size.width > 0 else { return }
-                // Draw in a 208-point-wide space so every effect looks the same at any size.
-                let scale = size.width / logicalWidth
-                var context = context
-                context.scaleBy(x: scale, y: scale)
-                let frame = SceneFrame(width: logicalWidth, height: size.height / scale)
-                // Reduce Motion: one still, pleasant moment instead of motion and flashes.
-                let time = reduceMotion ? 40 : timeline.date.timeIntervalSinceReferenceDate
-                draw(context, frame, time, Look(state: state, animated: !reduceMotion))
+    @ViewBuilder
+    private func layers(_ time: Double, _ look: Look) -> some View {
+        switch weather {
+        case .cloudy: scene(time, look, Cloudy.draw)
+        case .night: scene(time, look, Night.draw)
+        case .thunder: scene(time, look, Thunder.draw)
+        case .rain:
+            // The fine mist on the glass never moves, so it is drawn once, between the sky behind
+            // the pane and the drops that land and slide over it (more of them on a whole screen).
+            let density = windowed ? 1.0 : 2.2
+            ZStack {
+                scene(time, look, Rain.draw)
+                RainGlass(logicalWidth: logicalWidth).opacity(Rain.glassOpacity(look))
+                scene(time, look) { Rain.drops($0, $1, $2, $3, density: density) }
             }
+        }
+    }
+
+    private func scene(_ time: Double, _ look: Look,
+                       _ draw: @escaping (GraphicsContext, SceneFrame, Double, Look) -> Void) -> some View {
+        Canvas { context, size in
+            guard size.width > 0 else { return }
+            // Draw in a fixed logical width so every effect looks the same at any size.
+            let scale = size.width / logicalWidth
+            var context = context
+            context.scaleBy(x: scale, y: scale)
+            draw(context, SceneFrame(width: logicalWidth, height: size.height / scale), time, look)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Set by a host that knows its weather can't be seen (a Mac window covered by others), so
+    /// the scene holds still instead of redrawing.
+    @Entry public var weatherPaused = false
+}
+
+private extension WatchTheme.Weather {
+    /// Drifting clouds and twinkling stars read smoothly at 20 fps; falling rain and lightning
+    /// need 30. Every frame also re-blurs the glass above the sky, so fewer is kinder everywhere.
+    var frameRate: Double {
+        switch self {
+        case .cloudy, .night: 20
+        case .thunder, .rain: 30
         }
     }
 }
@@ -166,6 +190,8 @@ private enum Cloudy {
             }
         }
     }()
+    /// The clouds far to near, grouped once rather than filtered every frame.
+    private static let layers = Dictionary(grouping: clouds, by: \.layer).sorted { $0.key < $1.key }.map(\.value)
 
     static func draw(_ context: GraphicsContext, _ frame: SceneFrame, _ time: Double, _ look: Look) {
         let day = (time / cycle + 0.28).truncatingRemainder(dividingBy: 1)
@@ -208,8 +234,8 @@ private enum Cloudy {
             let nearness = max(0, 1 - hypot(x - sunX, y - sunY) / 130)
             blob(context, x + (sunX > x ? 10 : -10) * s, y - 8 * s, 26 * s, 15 * s, sun, alpha * 0.6 * (0.25 + nearness))
         }
-        for layer in [0, 1, 2] {
-            for copy in 0..<copies { clouds.filter { $0.layer == layer }.forEach { draw($0, copy) } }
+        for layer in layers {
+            for copy in 0..<copies { layer.forEach { draw($0, copy) } }
         }
         blob(context, 110, frame.height + 4, 210, 62, mix([255, 255, 255], [255, 214, 176], warmth), 0.9)
         if dim < 1 {
@@ -530,16 +556,18 @@ private enum Rain {
     }
 }
 
-/// The still water on the pane. A `Canvas` only redraws when something it reads changes, so
-/// outside the `TimelineView` these beads are drawn once, not thirty times a second.
+/// The still water on the pane. Its own view with inputs that never change, so although it sits
+/// inside the `TimelineView`, SwiftUI skips it each frame and the beads are drawn only once.
 private struct RainGlass: View {
+    let logicalWidth: Double
+
     var body: some View {
         Canvas { context, size in
             guard size.width > 0 else { return }
-            let scale = size.width / SceneFrame.logicalWidth
+            let scale = size.width / logicalWidth
             var context = context
             context.scaleBy(x: scale, y: scale)
-            Rain.glass(context, SceneFrame(height: size.height / scale))
+            Rain.glass(context, SceneFrame(width: logicalWidth, height: size.height / scale))
         }
     }
 }

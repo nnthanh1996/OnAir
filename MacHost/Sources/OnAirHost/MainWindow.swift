@@ -49,11 +49,15 @@ struct MainWindow: View {
     let policy: WindowPolicy
 
     private static let style = SkyStyle(theme: .cloudy, state: .listening)
+    @State private var windowVisible = true
 
     var body: some View {
         ZStack {
             // Drawn wider than the watch's 208 pt so clouds and sun keep their size on a big window.
-            SkyBackdrop(Self.style, sceneWidth: 420).ignoresSafeArea()
+            SkyBackdrop(Self.style, sceneWidth: 420)
+                .environment(\.weatherPaused, !windowVisible)
+                .background(WindowVisibility(visible: $windowVisible))
+                .ignoresSafeArea()
             // Lifts the overcast so the glass reads light and the sun shows between the clouds.
             LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.2)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
@@ -143,6 +147,50 @@ struct MainWindow: View {
         .skyGlass(in: .capsule)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Whether the window holding it shows on screen at all. A window behind others or on another
+/// Space keeps redrawing its sky (and re-blurring the glass over it) unless something stops it.
+private struct WindowVisibility: NSViewRepresentable {
+    @Binding var visible: Bool
+
+    func makeNSView(context: Context) -> Tracker {
+        Tracker { visible = $0 }
+    }
+
+    func updateNSView(_ view: Tracker, context: Context) {}
+
+    final class Tracker: NSView {
+        private let report: (Bool) -> Void
+        private var observer: NSObjectProtocol?
+
+        init(report: @escaping (Bool) -> Void) {
+            self.report = report
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            guard let window else { return }
+            observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.update() }
+            }
+            update()
+        }
+
+        private func update() {
+            let visible = window?.occlusionState.contains(.visible) ?? false
+            // Defer: this can run while SwiftUI is mid-update, where state must not change.
+            DispatchQueue.main.async { [report] in report(visible) }
+        }
     }
 }
 
