@@ -62,6 +62,8 @@ struct OnAirPhoneApp: App {
                 default: break
                 }
             }
+            // Pairing finished: show the feed rather than the pairing steps.
+            .onChange(of: model.isPaired) { _, paired in if paired { tab = .activity } }
             .onChange(of: library.installed) { _, _ in bridge.sendLibrary(library.all) }
             .onOpenURL(perform: open)
             .alert("Couldn't install theme", isPresented: .constant(themeProblem != nil)) {
@@ -118,8 +120,10 @@ struct PairingView: View {
                     .padding(.top, 32)
 
                     VStack(spacing: 8) {
-                        Text("Pair with your Mac").font(.title.bold())
-                        Text("One scan connects this iPhone and your Apple Watch to OnAir on your Mac. You approve each one there.")
+                        Text(model.isPaired ? "Pair your watch" : "Pair with your Mac").font(.title.bold())
+                        Text(model.isPaired
+                             ? "This iPhone is connected. Scan the code again to connect your Apple Watch too. You approve it on your Mac."
+                             : "One scan connects this iPhone and your Apple Watch to OnAir on your Mac. You approve each one there.")
                             .opacity(0.85)
                     }
                     .multilineTextAlignment(.center)
