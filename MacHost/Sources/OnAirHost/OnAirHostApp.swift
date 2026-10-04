@@ -61,9 +61,16 @@ final class Host {
     @ObservationIgnored private var listening: Task<Void, Never>?
 
     init() {
-        localSocket = LocalSocketServer(hub: hub, activity: activity)
+        // `feed` is lazy and `self` isn't usable yet, so deliver through a box filled in below.
+        let delivery = Delivery()
+        localSocket = LocalSocketServer(hub: hub, activity: activity) { request, app in
+            await delivery.feed?.notify(request, app: app)
+        } agentFeed: {
+            delivery.feed?.agentItems() ?? []
+        }
         // The feed runs from launch, independent of pairing and the Keychain; it publishes
         // through the router only once that exists.
+        delivery.feed = feed
         feed.start(hub: hub, activity: activity)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: .main) { [weak self] _ in
@@ -285,4 +292,10 @@ private struct MenuBarLabel: View {
                 }
             }
     }
+}
+
+/// Lets the local socket reach the feed, which is created after the socket server.
+@MainActor
+private final class Delivery {
+    var feed: FeedEngine?
 }

@@ -1,7 +1,8 @@
 import Foundation
 import Network
+import OnAirKit
 
-/// Unix-domain socket between local tools (`onair ask`, `onair activity`) and the host.
+/// Unix-domain socket between local tools (`onair ask`, `onair activity`, `onair notify`, `onair mcp`) and the host.
 ///
 /// Protocol: the client sends one JSON line (`LocalRequest`), the host replies with one
 /// JSON line, then closes: an `AskResponse` once the prompt is resolved, or an `ActivityAck`
@@ -27,12 +28,21 @@ public final class LocalSocketServer {
     private let hub: PromptHub
     private let activity: AgentActivity
     private let path: String
+    private let deliver: @MainActor (NotifyRequest, SourceApp?) async -> Void
+    private let agentFeed: @MainActor () -> [FeedItem]
     private var listener: NWListener?
 
-    public init(hub: PromptHub, activity: AgentActivity, path: String = LocalSocket.defaultPath) {
+    /// `deliver` receives each valid `onair notify` message; the host puts it in the feed.
+    public init(
+        hub: PromptHub, activity: AgentActivity, path: String = LocalSocket.defaultPath,
+        deliver: @escaping @MainActor (NotifyRequest, SourceApp?) async -> Void = { _, _ in },
+        agentFeed: @escaping @MainActor () -> [FeedItem] = { [] }
+    ) {
         self.hub = hub
         self.activity = activity
         self.path = path
+        self.deliver = deliver
+        self.agentFeed = agentFeed
     }
 
     /// Binds the socket and returns once it is accepting connections.
@@ -95,6 +105,15 @@ public final class LocalSocketServer {
                 activity.report(id: report.id, working: report.working,
                                 app: SourceApps.resolve(bundleID: report.appBundleID))
                 try? await connection.sendLine(ActivityAck(ok: true))
+            case .feed:
+                try? await connection.sendLine(FeedReply(items: agentFeed()))
+            case .notify(let notify):
+                if let problem = notify.problem {
+                    try? await connection.sendLine(ActivityAck(ok: false, message: problem))
+                    break
+                }
+                await deliver(notify, SourceApps.resolve(bundleID: notify.appBundleID))
+                try? await connection.sendLine(ActivityAck(ok: true))
             }
             connection.cancel()
         }
@@ -126,6 +145,17 @@ public enum LocalSocketClient {
     /// Tells the host an agent started or stopped working.
     public static func report(_ report: ActivityReport, path: String = LocalSocket.defaultPath) async throws -> ActivityAck {
         try await exchange(.activity(report), path: path)
+    }
+
+    /// Sends a one-way message to the host's feed.
+    public static func notify(_ request: NotifyRequest, path: String = LocalSocket.defaultPath) async throws -> ActivityAck {
+        try await exchange(.notify(request), path: path)
+    }
+
+    /// The agent-sourced part of the host's feed.
+    public static func feed(path: String = LocalSocket.defaultPath) async throws -> [FeedItem] {
+        let reply: FeedReply = try await exchange(.feed, path: path)
+        return reply.items
     }
 
     private static func exchange<Response: Decodable>(_ request: LocalRequest, path: String) async throws -> Response {

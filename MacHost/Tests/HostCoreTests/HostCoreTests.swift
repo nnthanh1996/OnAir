@@ -118,11 +118,34 @@ struct LocalSocketTests {
     let path = FileManager.default.temporaryDirectory
         .appending(path: "wc-\(UUID().uuidString.prefix(8))/host.sock").path(percentEncoded: false)
 
+    final class Recorder { var requests: [NotifyRequest] = [] }
+    let recorder = Recorder()
+
     func withServer(_ body: (LocalSocketServer) async throws -> Void) async throws {
-        let server = LocalSocketServer(hub: hub, activity: activity, path: path)
+        let server = LocalSocketServer(hub: hub, activity: activity, path: path) { [recorder] request, _ in
+            recorder.requests.append(request)
+        }
         try await server.start()
         defer { server.stop() }
         try await body(server)
+    }
+
+    @Test func notifyIsDelivered() async throws {
+        try await withServer { _ in
+            let ack = try await LocalSocketClient.notify(
+                NotifyRequest(title: "Claude needs you", body: "Permission", level: .attention), path: path)
+            #expect(ack.ok)
+            #expect(recorder.requests.map(\.title) == ["Claude needs you"])
+            #expect(recorder.requests.first?.level == .attention)
+        }
+    }
+
+    @Test func invalidNotifyIsRejected() async throws {
+        try await withServer { _ in
+            let ack = try await LocalSocketClient.notify(NotifyRequest(title: "  "), path: path)
+            #expect(!ack.ok)
+            #expect(recorder.requests.isEmpty)
+        }
     }
 
     @Test func socketIsOwnerOnly() async throws {

@@ -468,4 +468,47 @@ struct FeedEngineTests {
         #expect(FeedEngine.backoff(afterFailures: 6) == FeedEngine.maxBackoff)
         #expect(FeedEngine.backoff(afterFailures: 100) == FeedEngine.maxBackoff)
     }
+
+    // MARK: - onair notify
+
+    @Test func notifyLandsInTheFeedAsClaudeAndAttentionRanksUrgent() async {
+        let (e, _, _) = engine()
+        await e.notify(NotifyRequest(title: "Claude needs you", body: "Permission", level: .attention), app: nil)
+        await e.notify(NotifyRequest(title: "Claude finished a step"), app: nil)
+        let attention = e.items.first { $0.title == "Claude needs you" }
+        let info = e.items.first { $0.title == "Claude finished a step" }
+        #expect(attention?.source == "claudeCode")
+        #expect(attention?.bucket == .urgent)
+        #expect(attention?.why == "Needs you")
+        #expect(info?.bucket != .urgent)
+    }
+
+    @Test func agentItemsNeverIncludeMacAppNotifications() async {
+        let (e, _, _) = engine()
+        await e.ingest([ev("mail1", .macApp), ev("t1", .terminal, kind: .agent, app: "x")])
+        await e.notify(NotifyRequest(title: "Claude says hi"), app: nil)
+        let ids = e.agentItems().map(\.source)
+        #expect(!ids.contains("macApp"))
+        #expect(ids.count == 2)
+    }
+
+    @Test func agentItemsStayFarBelowTheSocketLineLimit() async {
+        let (e, _, _) = engine()
+        let icon = Data(repeating: 7, count: 8_000)
+        for i in 0..<20 {
+            await e.notify(NotifyRequest(title: "Claude \(i)", body: String(repeating: "b", count: 900)),
+                           app: SourceApp(name: "Claude", icon: icon))
+        }
+        let reply = try? JSONEncoder().encode(FeedReply(items: e.agentItems()))
+        #expect(e.agentItems().count == 20)
+        #expect((reply?.count ?? .max) < LocalSocket.maxLine)
+        #expect(e.agentItems().allSatisfy { $0.app?.icon == nil })
+    }
+
+    @Test func notifyValidation() {
+        #expect(NotifyRequest(title: "ok").problem == nil)
+        #expect(NotifyRequest(title: "   ").problem != nil)
+        #expect(NotifyRequest(title: String(repeating: "t", count: 201)).problem != nil)
+        #expect(NotifyRequest(title: "t", body: String(repeating: "b", count: 1001)).problem != nil)
+    }
 }

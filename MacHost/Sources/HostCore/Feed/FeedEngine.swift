@@ -225,6 +225,17 @@ public final class FeedEngine {
                                     sender: nil, title: "\(name) finished", body: "", date: now(), grouped: 1)])
     }
 
+    /// A one-way message from `onair notify`. Claude Code's own messages count as that source.
+    public func notify(_ request: NotifyRequest, app: SourceApp?) async {
+        let id = "notify:\(UUID().uuidString)"
+        if let app { eventApps[id] = app }
+        let isClaude = [app?.name, request.title].contains { $0?.lowercased().contains("claude") == true }
+        await ingest([ActivityEvent(
+            id: id, source: isClaude ? .claudeCode : .otherAgent, kind: .notification, bundleID: nil,
+            appName: app?.name, sender: nil, title: request.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            body: request.body ?? "", date: now(), grouped: 1, needsAttention: request.level == .attention)])
+    }
+
     static func promptItemID(_ id: UUID) -> String { "prompt:\(id.uuidString)" }
 
     static func source(forPrompt source: String) -> ActivitySource {
@@ -349,6 +360,17 @@ public final class FeedEngine {
 
     public func snapshot() -> Message {
         .feed(version: version, items: Array(items.prefix(Self.snapshotLimit)))
+    }
+
+    /// What agents reported, newest ranked first. Never the user's own app notifications:
+    /// this is what MCP clients (and so a model provider) can read. Icons are dropped: they
+    /// are useless to an agent and would push the reply past the socket's line limit.
+    public func agentItems(limit: Int = 20) -> [FeedItem] {
+        items.lazy.filter { $0.source != ActivitySource.macApp.rawValue }.prefix(limit).map { item in
+            var item = item
+            item.app = item.app.map { SourceApp(name: $0.name, icon: nil) }
+            return item
+        }
     }
 
     private func changed() {
