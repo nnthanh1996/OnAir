@@ -217,4 +217,15 @@ final class VoiceDeskTests {
         #expect(await desk(error: AgentSettings.Problem.noModel).ask("", id: UUID(), from: .local).speech
             == "Enter the local model's name (as your model server lists it)")
     }
+
+    @Test func answersSkipTheDesksOwnApprovalCards() async {
+        _ = await desk().ask("open notes", id: UUID(), from: .watch(keyId: "w"))
+        #expect(hub.pending.count == 1)
+        #expect(await desk(plan(.answerPrompt, "approve")).ask("approve it", id: UUID(), from: .phone(keyId: "p")).speech == "Nothing is waiting.")
+        #expect(hub.pending.count == 1)
+    }
+
+    @Test func systemErrorsAreNotSpoken() async {
+        #expect(await desk(error: CancellationError()).ask("", id: UUID(), from: .local).speech == VoiceLines.unclear)
+    }
 }

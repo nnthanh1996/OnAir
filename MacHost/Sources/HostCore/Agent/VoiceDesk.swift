@@ -73,7 +73,7 @@ public final class VoiceDesk {
         } catch is PlanError {
             return VoiceReply(speech: VoiceSpeech.nothingFits)
         } catch {
-            return VoiceReply(speech: error.localizedDescription)
+            return VoiceReply(speech: (error as? LocalizedError)?.errorDescription ?? VoiceLines.unclear)
         }
         guard let kind = plan.kind, let step = plan.steps.first else { return VoiceReply(speech: VoiceSpeech.nothingFits) }
         switch kind {
@@ -167,7 +167,8 @@ public final class VoiceDesk {
     }
 
     private func startAnswer(_ words: String, id: UUID, from caller: VoiceCaller) -> VoiceReply {
-        guard let prompt = hub.pending.first else { return VoiceReply(speech: VoiceSpeech.nothingWaiting) }
+        // Skip the desk's own approval cards: only the asker may answer those.
+        guard let prompt = hub.pending.first(where: { $0.source != "agent" }) else { return VoiceReply(speech: VoiceSpeech.nothingWaiting) }
         guard prompt.risk != .high else { return approveOnWatch(prompt.id, caller) }
         guard case .match(let option) = VoiceMatch.option(for: words, in: prompt.options) else {
             return VoiceReply(speech: VoiceMatch.optionList(prompt.options) + "?")
