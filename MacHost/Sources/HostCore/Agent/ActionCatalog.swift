@@ -4,9 +4,21 @@ import OnAirKit
 /// Everything the agent is allowed to do. A model can only *name* one of these; it never
 /// supplies code, scripts or shell text.
 public enum ActionID: String, Codable, Sendable, CaseIterable {
+    // Mac actions
     case musicPlayPause
     case openApp
     case runShortcut
+    // Questions, answered from the Mac's state
+    case readPending
+    case readStatus
+    case readFeed
+    // OnAir's own controls
+    case markImportant
+    case markNotImportant
+    case setTheme
+    case reconnectWatch
+    // An answer to the waiting question
+    case answerPrompt
 }
 
 public struct ActionSpec: Sendable {
@@ -14,22 +26,43 @@ public struct ActionSpec: Sendable {
         case none
         case appName
         case shortcutName
+        /// Words from a feed item's title.
+        case itemWords
+        /// A theme's spoken name.
+        case themeName
+        /// The option the user said ("allow once", "the second one").
+        case optionWords
+    }
+
+    /// One kind per plan: it decides how the request is confirmed and who does it.
+    public enum Kind: Sendable {
+        case question, control, macAction, answer
     }
 
     public let id: ActionID
     /// For the model's instructions.
     public let description: String
     public let argument: Argument
+    public let kind: Kind
     /// The floor for a plan containing this action; the model can only raise it.
     public let risk: Risk
 }
 
 public enum ActionCatalog {
     public static let actions: [ActionSpec] = [
-        ActionSpec(id: .musicPlayPause, description: "Play or pause the Music app.", argument: .none, risk: .low),
-        ActionSpec(id: .openApp, description: "Open (launch or bring forward) a Mac app by its name.", argument: .appName, risk: .low),
+        ActionSpec(id: .musicPlayPause, description: "Play or pause the Music app.", argument: .none, kind: .macAction, risk: .low),
+        ActionSpec(id: .openApp, description: "Open (launch or bring forward) a Mac app by its name.", argument: .appName, kind: .macAction, risk: .low),
         // A shortcut can do anything the user built into it, so it is never low risk.
-        ActionSpec(id: .runShortcut, description: "Run one of the user's Shortcuts by its exact name.", argument: .shortcutName, risk: .medium),
+        ActionSpec(id: .runShortcut, description: "Run one of the user's Shortcuts by its exact name.", argument: .shortcutName, kind: .macAction, risk: .medium),
+        ActionSpec(id: .readPending, description: "Read out the questions waiting for an answer.", argument: .none, kind: .question, risk: .low),
+        ActionSpec(id: .readStatus, description: "Say whether an agent on the Mac is working and how many questions are waiting.", argument: .none, kind: .question, risk: .low),
+        ActionSpec(id: .readFeed, description: "Read out the important items in the OnAir feed.", argument: .none, kind: .question, risk: .low),
+        ActionSpec(id: .markImportant, description: "Mark a feed item important. Argument: words from its title.", argument: .itemWords, kind: .control, risk: .low),
+        ActionSpec(id: .markNotImportant, description: "Mark a feed item not important. Argument: words from its title.", argument: .itemWords, kind: .control, risk: .low),
+        ActionSpec(id: .setTheme, description: "Switch the OnAir theme. Argument: the theme's name.", argument: .themeName, kind: .control, risk: .low),
+        ActionSpec(id: .reconnectWatch, description: "Reconnect the Apple Watch to the Mac.", argument: .none, kind: .control, risk: .low),
+        // The waiting question's own risk decides how it is confirmed (see VoiceDesk).
+        ActionSpec(id: .answerPrompt, description: "Answer the waiting question. Argument: the option the user said, like allow, deny or the second one.", argument: .optionWords, kind: .answer, risk: .low),
     ]
 
     public static func spec(_ id: ActionID) -> ActionSpec {
@@ -51,7 +84,15 @@ public struct ActionStep: Sendable, Equatable {
         switch action {
         case .musicPlayPause: "Play/pause Music"
         case .openApp: "Open \(argument ?? "app")"
-        case .runShortcut: "Run shortcut “\(argument ?? "")”"
+        case .runShortcut: "Run shortcut \u{201C}\(argument ?? "")\u{201D}"
+        case .readPending: "Read waiting questions"
+        case .readStatus: "Read status"
+        case .readFeed: "Read the feed"
+        case .markImportant: "Mark \u{201C}\(argument ?? "")\u{201D} important"
+        case .markNotImportant: "Mark \u{201C}\(argument ?? "")\u{201D} not important"
+        case .setTheme: "Switch theme to \(argument ?? "")"
+        case .reconnectWatch: "Reconnect the watch"
+        case .answerPrompt: "Answer \u{201C}\(argument ?? "")\u{201D}"
         }
     }
 }
@@ -61,6 +102,11 @@ public struct Plan: Sendable, Equatable {
     public let summary: String
     public let steps: [ActionStep]
     public let risk: Risk
+
+    /// Nil when nothing the user asked for fits an action.
+    public var kind: ActionSpec.Kind? {
+        steps.first.map { ActionCatalog.spec($0.action).kind }
+    }
 }
 
 public enum PlanError: Error, Equatable, LocalizedError {
@@ -69,6 +115,7 @@ public enum PlanError: Error, Equatable, LocalizedError {
     case tooManySteps
     case emptySummary
     case shortcutNotRequested(String)
+    case mixedKinds
 
     public var errorDescription: String? {
         switch self {
@@ -77,6 +124,7 @@ public enum PlanError: Error, Equatable, LocalizedError {
         case .tooManySteps: "The model proposed too many steps"
         case .emptySummary: "The model gave no summary"
         case .shortcutNotRequested(let name): "Say the shortcut's name to run it (the model picked “\(name)”)"
+        case .mixedKinds: "Ask one thing at a time"
         }
     }
 }
@@ -110,7 +158,7 @@ public enum ProposalValidator {
             switch spec.argument {
             case .none:
                 validated.append(ActionStep(action: id))
-            case .appName, .shortcutName:
+            case .appName, .shortcutName, .itemWords, .themeName, .optionWords:
                 guard let argument, isSafeName(argument) else { throw .badArgument(id, raw.argument ?? "") }
                 // Shortcuts can do anything, so the user must have named it: never the model's guess.
                 if spec.argument == .shortcutName, !normalized(request).contains(normalized(argument)) {
@@ -128,6 +176,10 @@ public enum ProposalValidator {
             seen.append(step)
             return true
         }
+        // One kind per request, and only Mac actions chain.
+        let kinds = Set(validated.map { ActionCatalog.spec($0.action).kind })
+        guard kinds.count <= 1 else { throw .mixedKinds }
+        if let kind = kinds.first, kind != .macAction, validated.count > 1 { throw .tooManySteps }
         return Plan(summary: summary, steps: validated, risk: planRisk)
     }
 

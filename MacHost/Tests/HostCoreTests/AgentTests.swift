@@ -70,6 +70,52 @@ struct ProposalValidatorTests {
             try ProposalValidator.validate(request: "", summary: "  ", steps: [step], risk: .low)
         }
     }
+
+    @Test func eachPlanHasOneKind() throws {
+        let plan = try ProposalValidator.validate(request: "what's waiting", summary: "Read the waiting questions",
+                                                  steps: [Raw(action: "readPending", argument: nil)], risk: .low)
+        #expect(plan.kind == .question)
+        #expect(throws: PlanError.mixedKinds) {
+            try ProposalValidator.validate(request: "", summary: "x", steps: [
+                Raw(action: "readFeed", argument: nil), Raw(action: "openApp", argument: "Notes"),
+            ], risk: .low)
+        }
+    }
+
+    @Test func onlyMacActionsChainSteps() {
+        #expect(throws: PlanError.tooManySteps) {
+            try ProposalValidator.validate(request: "", summary: "x", steps: [
+                Raw(action: "markImportant", argument: "Xcode build"), Raw(action: "markImportant", argument: "Lunch"),
+            ], risk: .low)
+        }
+    }
+
+    @Test func nothingFitsHasNoKind() throws {
+        let plan = try ProposalValidator.validate(request: "order a pizza", summary: "I can't do that", steps: [], risk: .low)
+        #expect(plan.kind == nil)
+    }
+
+    @Test(arguments: [("markImportant", "the Xcode build"), ("setTheme", "Rain"), ("answerPrompt", "allow once")])
+    func wordArgumentsAreKept(action: String, argument: String) throws {
+        let plan = try ProposalValidator.validate(request: "", summary: "x", steps: [Raw(action: action, argument: argument)], risk: .low)
+        #expect(plan.steps.first?.argument == argument)
+    }
+
+    @Test(arguments: ["markImportant", "setTheme", "answerPrompt"])
+    func wordArgumentsMustBeSafe(action: String) {
+        #expect(throws: PlanError.self) {
+            try ProposalValidator.validate(request: "", summary: "x", steps: [Raw(action: action, argument: "$(rm)")], risk: .low)
+        }
+    }
+
+    @Test func kindsAndSummaries() {
+        #expect(ActionCatalog.spec(.readStatus).kind == .question)
+        #expect(ActionCatalog.spec(.reconnectWatch).kind == .control)
+        #expect(ActionCatalog.spec(.runShortcut).kind == .macAction)
+        #expect(ActionCatalog.spec(.answerPrompt).kind == .answer)
+        #expect(ActionStep(action: .setTheme, argument: "Rain").summary == "Switch theme to Rain")
+        #expect(ActionStep(action: .markImportant, argument: "Xcode build").summary == "Mark \u{201C}Xcode build\u{201D} important")
+    }
 }
 
 @MainActor
