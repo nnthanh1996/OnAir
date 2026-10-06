@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import CoreImage.CIFilterBuiltins
 import HostCore
@@ -28,6 +29,16 @@ final class Host {
     let agentSettings = AgentSettings()
     let openClawSettings = OpenClawSettings()
     let feedSettings = FeedSettings()
+    /// Which pane the main window shows; owned here so Siri can open it on Approvals.
+    let windowState = MainWindowState()
+    /// Opens (or brings forward) the main window. Set by the menu bar label, which exists from launch.
+    @ObservationIgnored var openMainWindow: (() -> Void)?
+
+    /// Shows the waiting questions, e.g. after Siri said "Approve it in OnAir."
+    func showApprovals() {
+        windowState.pane = .approvals
+        openMainWindow?()
+    }
     /// Feedback from the phone (important / not important), kept on disk.
     let learner = Learner(file: Host.learnerFile)
     /// Ranked activity for the phone. Built in `init`; it publishes through the router once
@@ -211,7 +222,6 @@ final class Host {
 struct OnAirHostApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var host: Host
-    @State private var windowState = MainWindowState()
     @State private var windowPolicy: WindowPolicy
 
     init() {
@@ -224,6 +234,8 @@ struct OnAirHostApp: App {
         policy.applyAtLaunch()
         _host = State(initialValue: host)
         _windowPolicy = State(initialValue: policy)
+        // Before any scene: Siri can launch the app in the background to run "Ask OnAir".
+        AppDependencyManager.shared.add(dependency: host)
     }
 
     /// Settings kept under the app's earlier name (WatchClaw: APNs IDs, OpenClaw URL, the last
@@ -246,7 +258,7 @@ struct OnAirHostApp: App {
         .menuBarExtraStyle(.window)
 
         Window("OnAir", id: MainWindow.windowID) {
-            MainWindow(host: host, state: windowState, policy: windowPolicy)
+            MainWindow(host: host, state: host.windowState, policy: windowPolicy)
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 900, height: 600)
@@ -255,7 +267,7 @@ struct OnAirHostApp: App {
         .restorationBehavior(.disabled)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                PreferencesCommand(state: windowState)
+                PreferencesCommand(state: host.windowState)
             }
         }
     }
@@ -283,10 +295,12 @@ private struct MenuBarLabel: View {
     var body: some View {
         Image(systemName: host.hub.pending.isEmpty ? "applewatch" : "applewatch.radiowaves.left.and.right")
             .onAppear {
-                appDelegate.onReopen = {
+                let open = {
                     openWindow(id: MainWindow.windowID)
                     NSApplication.shared.activate()
                 }
+                appDelegate.onReopen = open
+                host.openMainWindow = open
             }
     }
 }

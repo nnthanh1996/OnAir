@@ -1,0 +1,71 @@
+import AppIntents
+import HostCore
+import OnAirKit
+
+/// "Hey Siri, ask OnAir" on this Mac. Siri turns speech into text; the Mac's model turns the
+/// text into one action. Siri asks "Approve?" before anything runs here, except app controls
+/// and questions; a risky one opens Approvals instead.
+struct AskOnAirIntent: AppIntent {
+    static let title: LocalizedStringResource = "Ask OnAir"
+    static let description = IntentDescription("Asks OnAir what's waiting, answers a question, or runs an action on this Mac.")
+    // Answers and runs things on this Mac: not from the lock screen.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+    @Parameter(title: "Request", requestValueDialog: "What should OnAir do?")
+    var request: String
+
+    @Dependency private var host: Host
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Ask OnAir to \(\.$request)")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let text = String(request.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
+        guard !text.isEmpty else { return say(VoiceLines.unclear) }
+        let desk = host.voiceDesk
+        let askId = UUID()
+        let reply = await desk.ask(text, id: askId, from: .local)
+        switch reply.next {
+        case .done, .directive:
+            return say(reply.speech)
+        case .approveOnWatch:
+            host.showApprovals()
+            return say(reply.speech)
+        case .confirm:
+            let approve: Bool
+            do {
+                try await requestConfirmation(actionName: .go, dialog: IntentDialog("\(reply.speech)"))
+                approve = true
+            } catch {
+                approve = false // "no", or Siri dismissed
+            }
+            let final = await desk.confirm(askId: askId, approve: approve, from: .local)
+            return say(final?.speech ?? (approve ? VoiceLines.expired : VoiceLines.cancelled))
+        }
+    }
+
+    /// Every path ends in one spoken line, so all returns have the same type.
+    private func say(_ line: String) -> some IntentResult & ProvidesDialog {
+        .result(dialog: IntentDialog("\(line)"))
+    }
+}
+
+struct OnAirShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: AskOnAirIntent(),
+            phrases: [
+                "Ask \(.applicationName)",
+                "Ask \(.applicationName) to do something",
+                "Ask my Mac with \(.applicationName)",
+                "Tell \(.applicationName)",
+                "Hey \(.applicationName)",
+                "Open a request in \(.applicationName)",
+            ],
+            shortTitle: "Ask OnAir",
+            systemImageName: "airplane"
+        )
+    }
+}
