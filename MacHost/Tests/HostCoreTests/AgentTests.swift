@@ -147,93 +147,6 @@ struct ProposalValidatorTests {
 }
 
 @MainActor
-struct AgentTests {
-    let hub = PromptHub()
-    let plan = Plan(summary: "Open Notes", steps: [ActionStep(action: .openApp, argument: "Notes")], risk: .low)
-
-    @Test func approvalTitleComesFromStepsNotTheModelsWording() async {
-        let drifting = Plan(summary: "Just open Notes", steps: [
-            ActionStep(action: .openApp, argument: "Notes"), ActionStep(action: .runShortcut, argument: "Wipe"),
-        ], risk: .medium)
-        let agent = agent(plan: drifting, executed: Executed())
-        let task = Task { await agent.handle("open notes") }
-        #expect(await eventually { !hub.pending.isEmpty })
-        #expect(hub.pending.first?.title == "Open Notes · Run shortcut “Wipe”")
-        #expect(hub.pending.first?.body == "Just open Notes")
-        hub.cancel(hub.pending[0].id)
-        _ = await task.value
-    }
-
-    final class Executed {
-        var steps: [[ActionStep]] = []
-    }
-
-    func agent(plan: Plan? = nil, error: Error? = nil, executed: Executed) -> Agent {
-        let plan = plan ?? self.plan
-        return Agent(
-            hub: hub,
-            propose: { _, _ in
-                if let error { throw error }
-                return plan
-            },
-            execute: { steps in
-                executed.steps.append(steps)
-                return (true, "Done: Open Notes")
-            },
-            shortcuts: { [] }
-        )
-    }
-
-    /// Starts handling a request and answers the approval prompt with `optionId` (nil: cancel).
-    func handle(answering optionId: String?, executed: Executed) async -> (ok: Bool, message: String) {
-        let agent = agent(executed: executed)
-        let result = Task { await agent.handle("open notes") }
-        #expect(await eventually { !hub.pending.isEmpty })
-        let prompt = hub.pending[0]
-        #expect(prompt.title == "Open Notes") // from the validated steps
-        #expect(prompt.body == "Open Notes")  // the model's summary
-        #expect(prompt.options.map(\.id) == ["approve", "deny"])
-        if let optionId { _ = try? hub.answer(promptId: prompt.id, optionId: optionId) } else { hub.cancel(prompt.id) }
-        return await result.value
-    }
-
-    @Test func approvedPlanRuns() async {
-        let executed = Executed()
-        let result = await handle(answering: "approve", executed: executed)
-        #expect(result.ok && result.message == "Done: Open Notes")
-        #expect(executed.steps == [plan.steps])
-    }
-
-    @Test func deniedPlanDoesNotRun() async {
-        let executed = Executed()
-        let result = await handle(answering: "deny", executed: executed)
-        #expect(result.message == "Denied. Nothing was done.")
-        #expect(executed.steps.isEmpty)
-    }
-
-    @Test func cancelledPlanDoesNotRun() async {
-        let executed = Executed()
-        _ = await handle(answering: nil, executed: executed)
-        #expect(executed.steps.isEmpty)
-    }
-
-    @Test func planWithoutStepsIsReportedWithoutAPrompt() async {
-        let executed = Executed()
-        let result = await agent(plan: Plan(summary: "I can't order pizza.", steps: [], risk: .low), executed: executed)
-            .handle("order pizza")
-        #expect(result == (false, "I can't order pizza."))
-        #expect(hub.pending.isEmpty && executed.steps.isEmpty)
-    }
-
-    @Test func modelFailureIsReported() async {
-        let executed = Executed()
-        let result = await agent(error: PlanError.unknownAction("shell"), executed: executed).handle("x")
-        #expect(!result.ok && result.message.contains("isn't allowed"))
-        #expect(hub.pending.isEmpty && executed.steps.isEmpty)
-    }
-}
-
-@MainActor
 struct RouterAskTests {
     let identity = Identity(privateKey: P256.Signing.PrivateKey())
     let hub = PromptHub()
@@ -241,42 +154,68 @@ struct RouterAskTests {
         .appending(path: "wc-\(UUID().uuidString)/devices.json"))
     let router: SessionRouter
     let device = P256.Signing.PrivateKey()
+    let channel = FakeChannel()
+    let session: SessionRouter.Session
 
     init() throws {
         router = SessionRouter(identity: identity, hub: hub, registry: registry, pairing: Pairing(identity: identity, port: 0))
         try registry.add(publicKey: device.publicKey, name: "Watch", apnsToken: nil)
+        session = router.open(channel)
     }
 
-    func messages(_ channel: FakeChannel) throws -> [Message] {
+    func desk() -> VoiceDesk {
+        VoiceDesk(hub: hub, activity: AgentActivity(), feedItems: { [] }, mark: { _, _ in },
+                  propose: { _, _ in Plan(summary: "Open Notes", steps: [ActionStep(action: .openApp, argument: "Notes")], risk: .low) },
+                  execute: { steps in (true, "Done: \(steps.map(\.summary).joined(separator: ", "))") },
+                  shortcuts: { [] })
+    }
+
+    func messages() throws -> [Message] {
         try channel.sent.map { try Frame.decode($0).open { [identity] _ in identity.publicKey }.message }
     }
 
-    func ask(_ text: String, on channel: FakeChannel, id: UUID = UUID()) async throws {
-        let session = router.open(channel)
-        let frame = try Frame.seal(.ask(id: id, text: text), keyId: device.publicKey.keyId) { try device.signature(for: $0) }
+    func send(_ message: Message) async throws {
+        let frame = try Frame.seal(message, keyId: device.publicKey.keyId) { try device.signature(for: $0) }
         await router.receive(try frame.encoded(), from: session)
     }
 
-    @Test func askRepliesThinkingThenTheResult() async throws {
-        router.askHandler = { text in (true, "handled \(text)") }
-        let channel = FakeChannel()
+    @Test func askRepliesThinkingThenTheAnswer() async throws {
+        router.voiceDesk = desk()
         let id = UUID()
-        try await ask("  open notes ", on: channel, id: id)
+        try await send(.ask(id: id, text: "  open notes "))
         #expect(await eventually { channel.sent.count == 2 })
-        #expect(try messages(channel) == [.thinking(askId: id), .result(ok: true, message: "handled open notes")])
+        #expect(try messages() == [.thinking(askId: id), .answer(askId: id, reply: VoiceReply(speech: "Open Notes?", next: .confirm))])
     }
 
-    @Test func askWithoutHandlerIsUnsupported() async throws {
-        let channel = FakeChannel()
-        try await ask("open notes", on: channel)
-        #expect(try messages(channel) == [.error(code: "unsupported", message: "Voice requests are not set up on this Mac")])
+    @Test func confirmRunsTheAsk() async throws {
+        router.voiceDesk = desk()
+        let id = UUID()
+        try await send(.ask(id: id, text: "open notes"))
+        #expect(await eventually { channel.sent.count == 2 })
+        try await send(.confirm(askId: id, approve: true))
+        #expect(await eventually { channel.sent.count == 3 })
+        #expect(try messages().last == .answer(askId: id, reply: VoiceReply(speech: "Done: Open Notes")))
+        // Answered, so a second confirm is unknown.
+        try await send(.confirm(askId: id, approve: true))
+        #expect(await eventually { channel.sent.count == 4 })
+        #expect(try messages().last == .error(code: "confirm", message: "Unknown request"))
+    }
+
+    @Test func confirmForAnUnknownAskIsRefused() async throws {
+        router.voiceDesk = desk()
+        try await send(.confirm(askId: UUID(), approve: true))
+        #expect(try messages() == [.error(code: "confirm", message: "Unknown request")])
+    }
+
+    @Test func askWithoutVoiceDeskIsUnsupported() async throws {
+        try await send(.ask(id: UUID(), text: "open notes"))
+        #expect(try messages() == [.error(code: "unsupported", message: "Voice requests are not set up on this Mac")])
     }
 
     @Test func overlongAskIsRejected() async throws {
-        router.askHandler = { _ in (true, "should not run") }
-        let channel = FakeChannel()
-        try await ask(String(repeating: "a", count: 501), on: channel)
-        #expect(try messages(channel).first == .error(code: "ask", message: "Say a request of up to 500 characters"))
+        router.voiceDesk = desk()
+        try await send(.ask(id: UUID(), text: String(repeating: "a", count: 501)))
+        #expect(try messages() == [.error(code: "ask", message: "Say a request of up to 500 characters")])
     }
 }
 
@@ -340,12 +279,22 @@ final class VoiceRoundTripTests {
         transport = WiFiTransport(router: router, identity: identity, port: 0)
     }
 
-    @Test func spokenRequestIsProposedApprovedAndRun() async throws {
-        let agent = Agent(hub: hub, execute: { [self] steps in
-            executed.append(steps)
-            return (true, "Done: \(steps.map(\.summary).joined(separator: ", "))")
-        }, shortcuts: { [] })
-        router.askHandler = { await agent.handle($0) }
+    /// The next `.answer`, skipping the approval cards and closes the watch also receives.
+    func nextAnswer(_ device: TestDevice) async throws -> VoiceReply {
+        while true {
+            if case .answer(_, let reply) = try await device.next() { return reply }
+        }
+    }
+
+    @Test func spokenRequestIsConfirmedBySiriAndRun() async throws {
+        router.voiceDesk = VoiceDesk(
+            hub: hub, activity: AgentActivity(), feedItems: { [] }, mark: { _, _ in },
+            propose: { try await FoundationModelsBackend().propose($0, shortcuts: $1) },
+            execute: { [self] steps in
+                executed.append(steps)
+                return (true, "Done: \(steps.map(\.summary).joined(separator: ", "))")
+            },
+            shortcuts: { [] })
         router.start()
         let port = try await transport.start()
         defer {
@@ -360,16 +309,14 @@ final class VoiceRoundTripTests {
         try await device.send(.ask(id: askId, text: "open notes"))
         #expect(try await device.next() == .thinking(askId: askId))
 
-        guard case .prompt(let prompt) = try await device.next() else { Issue.record("expected a prompt"); return }
-        print("VOICE prompt: \(prompt.title) | \(prompt.body ?? "") | risk \(prompt.risk)")
-        #expect(prompt.title == "Open Notes")
-        try await device.send(.choose(promptId: prompt.id, optionId: "approve"))
+        let question = try await nextAnswer(device)
+        print("VOICE question: \(question.speech)")
+        #expect(question == VoiceReply(speech: "Open Notes?", next: .confirm))
+        try await device.send(.confirm(askId: askId, approve: true))
 
-        var received: [Message] = []
-        while !received.contains(where: { if case .result(_, let m) = $0, m.hasPrefix("Done") { true } else { false } }) {
-            received.append(try await device.next())
-        }
-        print("VOICE result: \(received)")
+        let done = try await nextAnswer(device)
+        print("VOICE result: \(done.speech)")
+        #expect(done.speech.hasPrefix("Done"))
         #expect(executed == [[ActionStep(action: .openApp, argument: "Notes")]])
     }
 }

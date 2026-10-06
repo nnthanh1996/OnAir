@@ -54,6 +54,22 @@ extension PromptHub {
     func postDetached(_ prompt: Prompt) { Task { _ = await post(prompt) } }
 }
 
+extension Harness {
+    /// A desk whose model always proposes "Open Notes".
+    func enableVoice() {
+        router.voiceDesk = VoiceDesk(
+            hub: hub, activity: AgentActivity(), feedItems: { [] }, mark: { _, _ in },
+            propose: { _, _ in Plan(summary: "Open Notes", steps: [ActionStep(action: .openApp, argument: "Notes")], risk: .low) },
+            execute: { _ in (true, "Done") }, shortcuts: { [] })
+    }
+}
+
+extension RoleTestDevice {
+    var answers: [VoiceReply] {
+        received.compactMap { if case .answer(_, let reply) = $0 { reply } else { nil } }
+    }
+}
+
 @MainActor
 struct Harness {
     let identity = Identity(privateKey: P256.Signing.PrivateKey())
@@ -147,6 +163,32 @@ struct RoleRoutingTests {
         h.phone.send(.choose(promptId: p.id, optionId: "1"))
         #expect(await eventually { h.phone.received.contains { if case .error(let c, _) = $0 { c == "wrong_role" } else { false } } })
         #expect(h.hub.pending.map(\.id) == [p.id])
+    }
+
+    @Test func phoneMayAsk() async {
+        let h = await Harness.paired(watch: false, phone: true)
+        h.enableVoice()
+        h.phone.send(.ask(id: UUID(), text: "open notes"))
+        #expect(await eventually { h.phone.answers == [VoiceReply(speech: "Open Notes?", next: .confirm)] })
+    }
+
+    @Test func confirmOnlyForOwnAsk() async {
+        let h = await Harness.paired(watch: true, phone: true)
+        h.enableVoice()
+        let id = UUID()
+        h.watch.send(.ask(id: id, text: "open notes"))
+        #expect(await eventually { !h.watch.answers.isEmpty })
+        h.phone.send(.confirm(askId: id, approve: true))
+        #expect(await eventually { h.phone.receivedError(code: "confirm") })
+        #expect(h.hub.pending.count == 1) // still waiting for the watch's own "yes"
+    }
+
+    @Test func answerGoesOnlyToTheAskingSession() async {
+        let h = await Harness.paired(watch: true, phone: true)
+        h.enableVoice()
+        h.phone.send(.ask(id: UUID(), text: "open notes"))
+        #expect(await eventually { !h.phone.answers.isEmpty })
+        #expect(h.watch.answers.isEmpty)
     }
 
     @Test func phoneGetsWatchCodeAndSecondRegistrationNeedsItsOwnApproval() async {

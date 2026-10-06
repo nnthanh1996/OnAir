@@ -27,6 +27,8 @@ public final class SessionRouter {
         fileprivate var deviceKeyId: String?
         fileprivate var registering = false
         fileprivate var isOpen = true
+        /// Voice requests this session asked whose reply may still need a `.confirm`.
+        fileprivate var asks: Set<UUID> = []
         fileprivate init(_ channel: FrameChannel) { self.channel = channel }
     }
 
@@ -44,8 +46,8 @@ public final class SessionRouter {
     @ObservationIgnored private var replay = ReplayGuard()
     @ObservationIgnored private var events: Task<Void, Never>?
     @ObservationIgnored private var activityEvents: Task<Void, Never>?
-    /// Handles a device's request (`ask`, dictated to Siri on the watch); nil means requests are unavailable.
-    @ObservationIgnored public var askHandler: (@MainActor (String) async -> (ok: Bool, message: String))?
+    /// Plans and runs spoken requests from watches and iPhones; nil means voice is unavailable.
+    @ObservationIgnored public var voiceDesk: VoiceDesk?
 
     /// Returns the current `.feed` snapshot for a phone's `sync`; nil means no feed yet.
     @ObservationIgnored public var feedProvider: (@MainActor () -> Message)?
@@ -194,16 +196,31 @@ public final class SessionRouter {
             }
             try? registry.setPushToken(token, for: frame.keyId)
         case .ask(let askId, let text):
-            guard requireRole(.watch, session) else { return }
-            guard askHandler != nil else {
+            guard let caller = voiceCaller(frame.keyId, session) else { return }
+            guard let voiceDesk else {
                 return send(.error(code: "unsupported", message: "Voice requests are not set up on this Mac"), to: session)
             }
-            guard (1...500).contains(text.trimmingCharacters(in: .whitespacesAndNewlines).count) else {
+            let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (1...500).contains(request.count) else {
                 return send(.error(code: "ask", message: "Say a request of up to 500 characters"), to: session)
             }
             send(.thinking(askId: askId), to: session)
-            // Can take a while (model, then waiting for approval); keep handling this session's frames meanwhile.
-            Task { await answerRequest(text, on: session) }
+            session.asks.insert(askId)
+            // The model can take a while; keep handling this session's frames meanwhile.
+            Task { answer(askId, with: await voiceDesk.ask(request, id: askId, from: caller), on: session) }
+        case .confirm(let askId, let approve):
+            guard let caller = voiceCaller(frame.keyId, session) else { return }
+            guard let voiceDesk, session.asks.contains(askId) else {
+                return send(.error(code: "confirm", message: "Unknown request"), to: session)
+            }
+            Task {
+                guard let reply = await voiceDesk.confirm(askId: askId, approve: approve, from: caller) else {
+                    session.asks.remove(askId)
+                    if session.isOpen { send(.error(code: "confirm", message: "Unknown request"), to: session) }
+                    return
+                }
+                answer(askId, with: reply, on: session)
+            }
         default:
             send(.error(code: "unexpected", message: "Unexpected message"), to: session)
         }
@@ -211,15 +228,21 @@ public final class SessionRouter {
 
     // MARK: Internals
 
-    /// Runs a request and reports the outcome to the asking device.
-    private func answerRequest(_ text: String, on session: Session) async {
-        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let askHandler, (1...500).contains(request.count) else {
-            if session.isOpen { send(.error(code: "ask", message: "Say a request of up to 500 characters"), to: session) }
-            return
+    /// Who is speaking, by the device's role; a key with no role was revoked.
+    private func voiceCaller(_ keyId: String, _ session: Session) -> VoiceCaller? {
+        switch registry.role(for: keyId) {
+        case .watch: return .watch(keyId: keyId)
+        case .phone: return .phone(keyId: keyId)
+        case nil:
+            send(.error(code: "wrong_role", message: "Not allowed for this device"), to: session)
+            return nil
         }
-        let outcome = await askHandler(request)
-        if session.isOpen { send(.result(ok: outcome.ok, message: outcome.message), to: session) }
+    }
+
+    /// Sends a voice reply to the device that asked. The askId stays open only while Siri asks "Approve?".
+    private func answer(_ askId: UUID, with reply: VoiceReply, on session: Session) {
+        if reply.next != .confirm { session.asks.remove(askId) }
+        if session.isOpen { send(.answer(askId: askId, reply: reply), to: session) }
     }
 
     private func register(_ envelope: Envelope, key: P256.Signing.PublicKey, session: Session) async {

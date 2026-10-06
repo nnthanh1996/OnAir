@@ -36,6 +36,18 @@ final class Host {
         settings: feedSettings, reader: NotificationReader(), learner: learner, model: FoundationModelsRanking(),
         publish: { [weak self] in self?.router?.publishFeed($0) }
     )
+    /// Siri's requests from every device. Lazy, so Siri on this Mac works before `start(with:)`.
+    /// The model is read per request, so changing it in Preferences applies to the next one.
+    @ObservationIgnored private(set) lazy var voiceDesk = VoiceDesk(
+        hub: hub, activity: activity,
+        feedItems: { [weak self] in self?.feed.items ?? [] },
+        mark: { [weak self] id, signal in self?.feed.feedback(itemId: id, signal: signal) },
+        propose: { [agentSettings] request, shortcuts in
+            try await MainActor.run(body: { try agentSettings.backend() }).propose(request, shortcuts: shortcuts)
+        },
+        execute: { await ActionRunner().run($0) },
+        shortcuts: { (try? await ActionRunner.shortcutNames()) ?? [] }
+    )
     /// Operator connection to a local OpenClaw gateway (approvals bridge).
     private(set) var openClaw: OpenClawGateway?
     private(set) var pushNotifier: PushNotifier?
@@ -153,17 +165,11 @@ final class Host {
         let pushNotifier = PushNotifier(hub: hub, registry: registry, router: router,
                                         credentials: { settings.credentials() })
         self.pushNotifier = pushNotifier
-        // Voice requests: the chosen model proposes, the watch approves, the Mac runs it.
-        // The backend is read per request, so changing it in Preferences applies to the next one.
-        let agentSettings = agentSettings
-        let agent = Agent(hub: hub, propose: { request, shortcuts in
-            try await MainActor.run(body: { try agentSettings.backend() }).propose(request, shortcuts: shortcuts)
-        })
         // The feed: phones get a snapshot on sync and every (throttled) change; ratings train it.
         let feed = feed
         router.feedProvider = { [feed] in feed.snapshot() }
         router.onFeedback = { [feed] id, signal in feed.feedback(itemId: id, signal: signal) }
-        router.askHandler = { await agent.handle($0) }
+        router.voiceDesk = voiceDesk
         applyOpenClawSettings()
         router.start()
         pushNotifier.start()
