@@ -27,8 +27,6 @@ public final class SessionRouter {
         fileprivate var deviceKeyId: String?
         fileprivate var registering = false
         fileprivate var isOpen = true
-        /// Voice requests this session asked whose reply may still need a `.confirm`.
-        fileprivate var asks: Set<UUID> = []
         fileprivate init(_ channel: FrameChannel) { self.channel = channel }
     }
 
@@ -205,21 +203,18 @@ public final class SessionRouter {
                 return send(.error(code: "ask", message: "Say a request of up to 500 characters"), to: session)
             }
             send(.thinking(askId: askId), to: session)
-            session.asks.insert(askId)
             // The model can take a while; keep handling this session's frames meanwhile.
             Task { answer(askId, with: await voiceDesk.ask(request, id: askId, from: caller), on: session) }
         case .confirm(let askId, let approve):
+            // Bound to the device (VoiceDesk checks the caller), not to this connection: a link
+            // replaced while Siri asked "Approve?" still delivers the answer.
             guard let caller = voiceCaller(frame.keyId, session) else { return }
-            guard let voiceDesk, session.asks.contains(askId) else {
-                return send(.error(code: "confirm", message: "Unknown request"), to: session)
-            }
+            // Unknown or expired gets a reply the device matches by askId, so it never assumes approval.
+            let unknown = VoiceReply(speech: VoiceLines.expired)
+            guard let voiceDesk else { return answer(askId, with: unknown, on: session) }
             Task {
-                guard let reply = await voiceDesk.confirm(askId: askId, approve: approve, from: caller) else {
-                    session.asks.remove(askId)
-                    if session.isOpen { send(.error(code: "confirm", message: "Unknown request"), to: session) }
-                    return
-                }
-                answer(askId, with: reply, on: session)
+                let reply = await voiceDesk.confirm(askId: askId, approve: approve, from: caller)
+                answer(askId, with: reply ?? unknown, on: session)
             }
         default:
             send(.error(code: "unexpected", message: "Unexpected message"), to: session)
@@ -239,9 +234,8 @@ public final class SessionRouter {
         }
     }
 
-    /// Sends a voice reply to the device that asked. The askId stays open only while Siri asks "Approve?".
+    /// Sends a voice reply to the session that asked (or confirmed).
     private func answer(_ askId: UUID, with reply: VoiceReply, on session: Session) {
-        if reply.next != .confirm { session.asks.remove(askId) }
         if session.isOpen { send(.answer(askId: askId, reply: reply), to: session) }
     }
 

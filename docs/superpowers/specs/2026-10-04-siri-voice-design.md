@@ -99,7 +99,7 @@ public enum DeviceDirective: Codable, Sendable, Equatable {
 
 **Router rules (`SessionRouter`):**
 - `.ask`: watch or phone role, 1…500 characters, sends `.thinking` and passes the request to `VoiceDesk.ask(text, from: session)`.
-- `.confirm`: watch or phone role, and the `askId` must belong to this session (`VoiceDesk` knows). Any other session's `askId` gets `.error`.
+- `.confirm`: watch or phone role, and the `askId` must belong to this device (`VoiceDesk` checks the caller's key, not the connection, so a link replaced during "Approve?" still counts). An unknown, expired or other device's `askId` gets `.answer(askId, "That request expired.")`, which the device can match, so it never assumes approval.
 - `.choose`: still watch only. The phone never sees prompt IDs.
 
 **When no intent is waiting** (the in-app ask path, or an answer that arrives late):
@@ -184,11 +184,11 @@ Siri won't wait long, so each phase has a budget and always ends with a sentence
 | Connect | 4 s (was 8 s) | Not paired: "OnAir isn't paired with a Mac yet. Pair it from the iPhone app." · Can't connect: "I couldn't reach your Mac. Check it's awake and OnAir is running." |
 | First `.answer` | 8 s | "Your Mac is still thinking. The answer will show in OnAir." |
 | "Approve?" | the Prompt's 60 s | No: "Cancelled." · Answered elsewhere: "That was already answered." · Expired: "That request expired." |
-| Final `.answer` | 8 s | "Approved. Your Mac is still running it." |
+| Final `.answer` | 8 s | The Mac answers within its own budget, a second shorter, with "Approved. Your Mac is still running it." If no reply reaches the device: "Your Mac didn't answer. Check OnAir to see if it went through." If the confirm can't be sent: "I couldn't reach your Mac. Answer it on your watch." |
 | Directive | local | Written by the device: "Switched to Paper." / "I couldn't find a theme called …" |
 
 Further rules:
-- **Connection lost after approving.** The Mac still runs the action. Siri says "Approved, but I lost the connection before it finished."
+- **Connection lost after approving.** The Mac still runs the action if it got the "yes", but the device can't know that, so Siri says "Your Mac didn't answer. Check OnAir to see if it went through." Only a reply from the Mac may say "Approved".
 - **Mac-side failures are spoken as they are.** The planner's errors (`FoundationModelsBackend.Unavailable`, `LocalLLMBackend.Failure`) already carry human sentences.
 - **Bookkeeping.** `VoiceDesk` keeps `askId → (session, promptId?)`. An entry is cleared on its final answer, or when its Prompt closes or expires.
 - **The Mac intent has no network phases.** It uses the 8-second budgets for planning and running.

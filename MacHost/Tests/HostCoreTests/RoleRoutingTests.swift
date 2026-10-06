@@ -16,16 +16,23 @@ final class MemoryChannel: FrameChannel {
 /// Plays one device (watch or phone) against a router over a MemoryChannel.
 @MainActor
 final class RoleTestDevice {
-    let key = P256.Signing.PrivateKey()
+    let key: P256.Signing.PrivateKey
     let channel = MemoryChannel()
     let session: SessionRouter.Session
     let router: SessionRouter
     let macKey: P256.Signing.PublicKey
 
-    init(router: SessionRouter, macKey: P256.Signing.PublicKey) {
+    init(router: SessionRouter, macKey: P256.Signing.PublicKey, key: P256.Signing.PrivateKey = .init()) {
         self.router = router
         self.macKey = macKey
+        self.key = key
         session = router.open(channel)
+    }
+
+    /// The same paired device on a new connection, as when Bluetooth hands over to Wi-Fi.
+    func reconnected() -> RoleTestDevice {
+        router.closed(session)
+        return RoleTestDevice(router: router, macKey: macKey, key: key)
     }
 
     var received: [Message] {
@@ -190,9 +197,9 @@ struct RoleRoutingTests {
         let card = try #require(h.hub.pending.first)
         #expect(h.watch.answers == [VoiceReply(speech: "That one's risky. Approve it on your watch.",
                                                next: .approveOnWatch(promptId: card.id))])
-        // Siri can't approve it by voice.
+        // Siri can't approve it by voice; the refusal carries the askId so the watch never claims approval.
         h.watch.send(.confirm(askId: askId, approve: true))
-        #expect(await eventually { h.watch.received.contains(.error(code: "confirm", message: "Unknown request")) })
+        #expect(await eventually { h.watch.received.contains(.answer(askId: askId, reply: VoiceReply(speech: VoiceLines.expired))) })
         #expect(!ran.value)
         // A tap on the watch can.
         h.watch.send(.choose(promptId: card.id, optionId: "approve"))
@@ -206,8 +213,39 @@ struct RoleRoutingTests {
         h.watch.send(.ask(id: id, text: "open notes"))
         #expect(await eventually { !h.watch.answers.isEmpty })
         h.phone.send(.confirm(askId: id, approve: true))
-        #expect(await eventually { h.phone.receivedError(code: "confirm") })
+        #expect(await eventually { h.phone.received.contains(.answer(askId: id, reply: VoiceReply(speech: VoiceLines.expired))) })
         #expect(h.hub.pending.count == 1) // still waiting for the watch's own "yes"
+    }
+
+    /// The watch's link is replaced while Siri asks "Approve?": its "yes" on the new link still counts.
+    @Test func confirmFollowsTheDeviceAcrossConnections() async {
+        let h = await Harness.paired(watch: true, phone: false)
+        let ran = Box(false)
+        h.router.voiceDesk = VoiceDesk(
+            hub: h.hub, activity: AgentActivity(), feedItems: { [] }, mark: { _, _ in },
+            propose: { _, _ in Plan(summary: "Open Notes", steps: [ActionStep(action: .openApp, argument: "Notes")], risk: .low) },
+            execute: { _ in
+                ran.value = true
+                return (true, "Done")
+            },
+            shortcuts: { [] })
+        let id = UUID()
+        h.watch.send(.ask(id: id, text: "open notes"))
+        #expect(await eventually { !h.watch.answers.isEmpty })
+
+        let watch = h.watch.reconnected()
+        watch.send(.confirm(askId: id, approve: true))
+        #expect(await eventually { watch.received.contains(.answer(askId: id, reply: VoiceReply(speech: "Done"))) })
+        #expect(ran.value)
+    }
+
+    @Test func unknownConfirmIsAnsweredByAskId() async {
+        let h = await Harness.paired(watch: true, phone: false)
+        h.enableVoice()
+        let id = UUID()
+        h.watch.send(.confirm(askId: id, approve: true))
+        #expect(await eventually { h.watch.received.contains(.answer(askId: id, reply: VoiceReply(speech: VoiceLines.expired))) })
+        #expect(!h.watch.receivedError(code: "confirm"))
     }
 
     @Test func answerGoesOnlyToTheAskingSession() async {

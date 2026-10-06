@@ -9,6 +9,8 @@ final class VoiceWire {
     var reply: ((Message) -> VoiceReply?)?
     var failSend = false
     var loseOnConfirm = false
+    /// Whether the link is up; the turn waits for it before each send.
+    var connected = true
     weak var turn: VoiceTurn?
 
     /// The Mac asks "Open Notes?" and then never answers the confirm.
@@ -35,7 +37,7 @@ struct VoiceTurnTests {
 
     func turn(_ wire: VoiceWire, paired: Bool = true, connected: Bool = true) -> VoiceTurn {
         let turn = VoiceTurn(send: { try await wire.send($0) }, isPaired: { paired },
-                             waitUntilConnected: { _ in connected }, budgets: Self.fast)
+                             waitUntilConnected: { _ in connected && wire.connected }, budgets: Self.fast)
         wire.turn = turn
         return turn
     }
@@ -132,21 +134,94 @@ struct VoiceTurnTests {
         #expect(wire.sent.last == .confirm(askId: askId, approve: false))
     }
 
-    @Test func slowRunSaysStillRunning() async {
+    /// "Approved" is only ever the Mac's own words: with no reply, Siri can't know it ran.
+    static func neverClaimsApproval(_ line: String) -> Bool { !line.contains("Approved") }
+
+    @Test func unansweredApprovalNeverSaysApproved() async {
         let wire = VoiceWire()
         wire.reply = VoiceWire.confirmThenSilence
         let turn = turn(wire)
         guard case .confirm(let askId, _) = await turn.start("open notes") else { Issue.record("expected confirm"); return }
-        #expect(await turn.confirm(askId: askId, approve: true) == VoiceLines.stillRunning)
+        let line = await turn.confirm(askId: askId, approve: true)
+        #expect(line == VoiceLines.noAnswer)
+        #expect(Self.neverClaimsApproval(line))
     }
 
-    @Test func connectionLostAfterApproving() async {
+    @Test func connectionLostAfterApprovingNeverSaysApproved() async {
         let wire = VoiceWire()
         wire.reply = VoiceWire.confirmThenSilence
         wire.loseOnConfirm = true
         let turn = turn(wire)
         guard case .confirm(let askId, _) = await turn.start("open notes") else { Issue.record("expected confirm"); return }
-        #expect(await turn.confirm(askId: askId, approve: true) == VoiceLines.lostAfterApproving)
+        let line = await turn.confirm(askId: askId, approve: true)
+        #expect(line == VoiceLines.noAnswer)
+        #expect(Self.neverClaimsApproval(line))
         #expect(!turn.isActive)
     }
+
+    /// The link dropped while Siri asked "Approve?" (Bluetooth handing over to Wi-Fi): the confirm
+    /// never left the device, so the question is still waiting.
+    @Test func confirmThatCannotBeSentIsNotApproved() async {
+        let wire = VoiceWire()
+        wire.reply = VoiceWire.confirmThenSilence
+        let turn = turn(wire)
+        guard case .confirm(let askId, _) = await turn.start("open notes") else { Issue.record("expected confirm"); return }
+        wire.failSend = true
+        let line = await turn.confirm(askId: askId, approve: true)
+        #expect(line == VoiceLines.notDelivered)
+        #expect(Self.neverClaimsApproval(line))
+        #expect(!turn.isActive)
+    }
+
+    @Test func confirmWaitsForTheLinkAndGivesUpWithoutSending() async {
+        let wire = VoiceWire()
+        wire.reply = VoiceWire.confirmThenSilence
+        let turn = turn(wire)
+        guard case .confirm(let askId, _) = await turn.start("open notes") else { Issue.record("expected confirm"); return }
+        wire.connected = false
+        #expect(await turn.confirm(askId: askId, approve: true) == VoiceLines.notDelivered)
+        #expect(!wire.sent.contains(.confirm(askId: askId, approve: true)))
+    }
+
+    /// The Mac didn't know the askId (expired, or never confirmable): it says so by askId.
+    @Test func expiredConfirmIsSpokenNotApproved() async {
+        let wire = VoiceWire()
+        wire.reply = { message in
+            guard case .ask = message else { return VoiceReply(speech: VoiceLines.expired) }
+            return VoiceReply(speech: "Open Notes?", next: .confirm)
+        }
+        let turn = turn(wire)
+        guard case .confirm(let askId, _) = await turn.start("open notes") else { Issue.record("expected confirm"); return }
+        #expect(await turn.confirm(askId: askId, approve: true) == VoiceLines.expired)
+    }
+
+    /// The ask's own send fails after its answer arrived: that must not end the confirm's wait.
+    @Test func lateAskSendFailureDoesNotEndTheConfirm() async {
+        let turn = Box<VoiceTurn?>(nil)
+        let voice = VoiceTurn(
+            send: { message in
+                switch message {
+                case .ask(let id, _):
+                    turn.value?.deliver(askId: id, reply: VoiceReply(speech: "Open Notes?", next: .confirm))
+                    try await Task.sleep(for: .milliseconds(50))
+                    throw URLError(.networkConnectionLost)
+                case .confirm(let id, _):
+                    try await Task.sleep(for: .milliseconds(150))
+                    turn.value?.deliver(askId: id, reply: VoiceReply(speech: "Done: Open Notes"))
+                default: break
+                }
+            },
+            isPaired: { true }, waitUntilConnected: { _ in true },
+            budgets: VoiceTurn.Budgets(connect: .milliseconds(50), answer: .seconds(1), final: .seconds(1)))
+        turn.value = voice
+        guard case .confirm(let askId, _) = await voice.start("open notes") else { Issue.record("expected confirm"); return }
+        #expect(await voice.confirm(askId: askId, approve: true) == "Done: Open Notes")
+    }
+}
+
+/// Lets a @MainActor closure refer to something set after it was made.
+@MainActor
+final class Box<Value> {
+    var value: Value
+    init(_ value: Value) { self.value = value }
 }

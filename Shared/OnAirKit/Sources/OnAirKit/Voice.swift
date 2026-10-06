@@ -37,7 +37,10 @@ public enum VoiceLines {
     public static let unreachable = "I couldn't reach your Mac. Check it's awake and OnAir is running."
     public static let stillThinking = "Your Mac is still thinking. The answer will show in OnAir."
     public static let stillRunning = "Approved. Your Mac is still running it."
-    public static let lostAfterApproving = "Approved, but I lost the connection before it finished."
+    /// The answer to "Approve?" never left the device, so the question is still waiting.
+    public static let notDelivered = "I couldn't reach your Mac. Answer it on your watch."
+    /// "Yes" was sent but no reply came: only the Mac may say "Approved".
+    public static let noAnswer = "Your Mac didn't answer. Check OnAir to see if it went through."
     public static let cancelled = "Cancelled."
     public static let alreadyAnswered = "That was already answered."
     public static let expired = "That request expired."

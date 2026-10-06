@@ -32,7 +32,8 @@ public final class VoiceTurn {
     public private(set) var isActive = false
 
     private enum Outcome {
-        case reply(VoiceReply), timedOut, lost
+        /// `notSent`: the message never left the device. `lost`: it did, then the link dropped.
+        case reply(VoiceReply), timedOut, lost, notSent
         var isTimeout: Bool { if case .timedOut = self { true } else { false } }
     }
 
@@ -40,7 +41,9 @@ public final class VoiceTurn {
     private let isPaired: @MainActor () -> Bool
     private let waitUntilConnected: @MainActor (Duration) async -> Bool
     private let budgets: Budgets
-    private var waiting: (askId: UUID, continuation: CheckedContinuation<Outcome, Never>)?
+    /// `exchange` tells a request's wait from its confirm's, which share an askId.
+    private var waiting: (askId: UUID, exchange: Int, continuation: CheckedContinuation<Outcome, Never>)?
+    private var exchanges = 0
     private var timer: Task<Void, Never>?
 
     public init(send: @escaping @MainActor (Message) async throws -> Void,
@@ -83,15 +86,16 @@ public final class VoiceTurn {
         }
     }
 
-    /// Sends the user's answer to "Approve?" and returns Siri's last line.
+    /// Sends the user's answer to "Approve?" and returns Siri's last line. Only the Mac's reply
+    /// can say something was approved: without one, Siri never claims it.
     public func confirm(askId: UUID, approve: Bool) async -> String {
         defer { isActive = false }
-        let outcome = await exchange(.confirm(askId: askId, approve: approve), askId: askId, within: budgets.final)
-        switch (approve, outcome) {
-        case (_, .reply(let reply)): return reply.speech
-        case (false, _): return VoiceLines.cancelled
-        case (true, .timedOut): return VoiceLines.stillRunning
-        case (true, .lost): return VoiceLines.lostAfterApproving
+        // The link may have been replaced while Siri asked; the Mac knows this device on any link.
+        guard await waitUntilConnected(budgets.connect) else { return VoiceLines.notDelivered }
+        switch await exchange(.confirm(askId: askId, approve: approve), askId: askId, within: budgets.final) {
+        case .reply(let reply): return reply.speech
+        case .notSent: return VoiceLines.notDelivered
+        case .timedOut, .lost: return approve ? VoiceLines.noAnswer : VoiceLines.cancelled
         }
     }
 
@@ -110,22 +114,25 @@ public final class VoiceTurn {
     /// Starts listening for `askId` before sending, so an answer that beats `send` returning is kept.
     private func exchange(_ message: Message, askId: UUID, within budget: Duration) async -> Outcome {
         if let waiting { finish(waiting.askId, .lost) }
+        exchanges += 1
+        let exchange = exchanges
         return await withCheckedContinuation { continuation in
-            waiting = (askId, continuation)
+            waiting = (askId, exchange, continuation)
             Task { @MainActor in
-                do { try await send(message) } catch { finish(askId, .lost) }
+                do { try await send(message) } catch { finish(askId, .notSent, exchange: exchange) }
             }
             timer = Task { @MainActor in
                 try? await Task.sleep(for: budget)
                 guard !Task.isCancelled else { return }
-                finish(askId, .timedOut)
+                finish(askId, .timedOut, exchange: exchange)
             }
         }
     }
 
+    /// Ends the wait for `askId`; with `exchange`, only if it's still that exchange's wait.
     @discardableResult
-    private func finish(_ askId: UUID, _ outcome: Outcome) -> Bool {
-        guard let waiting, waiting.askId == askId else { return false }
+    private func finish(_ askId: UUID, _ outcome: Outcome, exchange: Int? = nil) -> Bool {
+        guard let waiting, waiting.askId == askId, exchange == nil || exchange == waiting.exchange else { return false }
         self.waiting = nil
         timer?.cancel()
         timer = nil

@@ -195,16 +195,18 @@ struct RouterAskTests {
         try await send(.confirm(askId: id, approve: true))
         #expect(await eventually { channel.sent.count == 3 })
         #expect(try messages().last == .answer(askId: id, reply: VoiceReply(speech: "Done: Open Notes")))
-        // Answered, so a second confirm is unknown.
+        // Answered, so a second confirm is unknown, said by askId so the device never claims approval.
         try await send(.confirm(askId: id, approve: true))
         #expect(await eventually { channel.sent.count == 4 })
-        #expect(try messages().last == .error(code: "confirm", message: "Unknown request"))
+        #expect(try messages().last == .answer(askId: id, reply: VoiceReply(speech: VoiceLines.expired)))
     }
 
     @Test func confirmForAnUnknownAskIsRefused() async throws {
         router.voiceDesk = desk()
-        try await send(.confirm(askId: UUID(), approve: true))
-        #expect(try messages() == [.error(code: "confirm", message: "Unknown request")])
+        let id = UUID()
+        try await send(.confirm(askId: id, approve: true))
+        #expect(await eventually { channel.sent.count == 1 })
+        #expect(try messages() == [.answer(askId: id, reply: VoiceReply(speech: VoiceLines.expired))])
     }
 
     @Test func askWithoutVoiceDeskIsUnsupported() async throws {
