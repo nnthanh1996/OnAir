@@ -108,6 +108,16 @@ struct ProposalValidatorTests {
         }
     }
 
+    @Test func speechPunctuationIsNormalisedForWordArguments() throws {
+        let item = try ProposalValidator.validate(request: "", summary: "x", steps: [Raw(action: "markImportant", argument: "Xcode build: failed")], risk: .low)
+        #expect(item.steps.first?.argument == "Xcode build failed")
+        let answer = try ProposalValidator.validate(request: "", summary: "x", steps: [Raw(action: "answerPrompt", argument: "don\u{2019}t allow")], risk: .low)
+        #expect(answer.steps.first?.argument == "don't allow")
+        #expect(throws: PlanError.self) {
+            try ProposalValidator.validate(request: "", summary: "x", steps: [Raw(action: "openApp", argument: "Notes: now")], risk: .low)
+        }
+    }
+
     @Test func kindsAndSummaries() {
         #expect(ActionCatalog.spec(.readStatus).kind == .question)
         #expect(ActionCatalog.spec(.reconnectWatch).kind == .control)

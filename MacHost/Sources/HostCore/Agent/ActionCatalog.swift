@@ -159,6 +159,11 @@ public enum ProposalValidator {
             case .none:
                 validated.append(ActionStep(action: id))
             case .appName, .shortcutName, .itemWords, .themeName, .optionWords:
+                var argument = argument
+                // Spoken words arrive with Siri's punctuation; names stay strict.
+                if [.itemWords, .themeName, .optionWords].contains(spec.argument) {
+                    argument = argument.map(speechWords)
+                }
                 guard let argument, isSafeName(argument) else { throw .badArgument(id, raw.argument ?? "") }
                 // Shortcuts can do anything, so the user must have named it: never the model's guess.
                 if spec.argument == .shortcutName, !normalized(request).contains(normalized(argument)) {
@@ -181,6 +186,16 @@ public enum ProposalValidator {
         guard kinds.count <= 1 else { throw .mixedKinds }
         if let kind = kinds.first, kind != .macAction, validated.count > 1 { throw .tooManySteps }
         return Plan(summary: summary, steps: validated, risk: planRisk)
+    }
+
+    /// Straightens U+2019, turns anything else outside the safe set into a space, and tidies whitespace.
+    static func speechWords(_ text: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " .-_'&()+"))
+        let mapped = text.unicodeScalars.map { scalar -> Character in
+            if scalar == "\u{2019}" { return "'" }
+            return allowed.contains(scalar) ? Character(scalar) : " "
+        }
+        return String(mapped).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// Lowercased letters and digits only, so dictation's spacing and punctuation don't matter.
