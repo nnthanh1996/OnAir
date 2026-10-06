@@ -30,6 +30,7 @@ Mark each cell ✓ or write what happened.
 | Something unrelated | "ask OnAir to order a pizza" | "I can tell you what's waiting or what happened, answer a question, …" and nothing runs | | | |
 | Tap and voice race | Say "allow it", and before answering "yes", tap Allow on the watch | "That was already answered." | | | |
 | Siri waits too long for "yes" (over a minute) | "open Notes", wait, then "yes" | "That request expired." | | | |
+| Siri gives up on "Approve?" | "open Notes", then dismiss Siri without answering | Nothing is denied: the question is still waiting on the watch and in OnAir, and a new "ask OnAir" works at once | | | |
 
 ## Without speaking
 
@@ -39,6 +40,7 @@ Mark each cell ✓ or write what happened.
 
 ## Release checks to run by hand
 
+- [ ] On a Mac with Apple Intelligence, run `ONAIR_MODEL_EVAL=1 swift test --package-path MacHost --filter ModelEvalTests`. It checks the on-device model against the eval prompts and is skipped without the variable.
 - [ ] Run `MacHost/run-host.sh`. It installs to /Applications/OnAir.app and kills the running app, so run it yourself.
 - [ ] The Mac main window opens (launch OnAir from /Applications and confirm the window appears).
 - [ ] iPhone Simulator Siri check (Task 12 Step 5): run the `OnAirPhone` scheme on an iPhone simulator paired with the running Mac app, open Shortcuts, find "Ask OnAir" and run it with `switch to Paper`. Expected: the app turns to Paper and the dialog says "Switched to Paper." Running it with `what's waiting` reads the waiting questions, or "Nothing is waiting."
