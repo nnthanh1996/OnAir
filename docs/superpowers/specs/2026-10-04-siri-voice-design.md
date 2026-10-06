@@ -173,7 +173,7 @@ Each app has `AskOnAirIntent` and an `AppShortcutsProvider` with today's phrases
 - **iPhone** (`Apps/Phone/AskOnAirIntent.swift`): `VoiceTurn` over `PhoneModel`'s session. Directives go to `ThemeLibrary.select` (which also sends the theme to the watch) and `WatchBridge.reconnect()`.
 - **Mac** (`MacHost/Sources/OnAirHost/AskOnAirIntent.swift`): calls `VoiceDesk.ask(text, from: .local)` and `VoiceDesk.confirm(askId:approve:)` directly, with the same `VoiceReply`. `approveOnWatch` opens Approvals.
 
-The dialog for a confirm reply uses `requestConfirmation`, with `speech` as the question.
+The dialog for a confirm reply uses `requestChoice` with two options, "Yes" and "No", and `speech` as the question. `requestConfirmation` can't tell "no" from Siri giving up, so it isn't used. "Yes" approves and "No" denies. When Siri gives up (dismissed, or no answer), the intent ends the turn locally (`VoiceTurn.abandon()`) and sends nothing, so the question stays waiting on the watch and in OnAir until it expires.
 
 ## 5. Errors and timing
 

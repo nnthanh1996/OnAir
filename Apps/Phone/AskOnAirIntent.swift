@@ -39,12 +39,22 @@ struct AskOnAirIntent: AppIntent {
         case .confirm(let askId, let speech):
             let approve: Bool
             do {
-                try await requestConfirmation(actionName: .go, dialog: IntentDialog("\(speech)"))
-                approve = true
+                approve = try await approval(speech)
             } catch {
-                approve = false // "no", or Siri dismissed
+                model.voice.abandon() // Siri gave up: the question stays waiting, it isn't denied
+                throw error
             }
             return say(await model.voice.confirm(askId: askId, approve: approve))
+        }
+    }
+
+    /// Siri asks `question` with Yes and No. Throws when Siri gives up, which is not a "No".
+    private func approval(_ question: String) async throws -> Bool {
+        let yes = IntentChoiceOption(title: "Yes"), no = IntentChoiceOption(title: "No")
+        switch try await requestChoice(between: [yes, no], dialog: IntentDialog("\(question)")) {
+        case yes: return true
+        case no: return false
+        default: throw CancellationError()
         }
     }
 

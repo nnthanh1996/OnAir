@@ -134,6 +134,18 @@ struct VoiceTurnTests {
         #expect(wire.sent.last == .confirm(askId: askId, approve: false))
     }
 
+    /// Siri gave up on "Approve?": the turn ends without sending a "no", so the question stays waiting.
+    @Test func abandonedConfirmSendsNothing() async {
+        let wire = VoiceWire()
+        wire.reply = VoiceWire.confirmThenSilence
+        let turn = turn(wire)
+        guard case .confirm = await turn.start("open notes") else { Issue.record("expected confirm"); return }
+        #expect(turn.isActive)
+        turn.abandon()
+        #expect(!turn.isActive)
+        #expect(!wire.sent.contains { if case .confirm = $0 { true } else { false } })
+    }
+
     /// "Approved" is only ever the Mac's own words: with no reply, Siri can't know it ran.
     static func neverClaimsApproval(_ line: String) -> Bool { !line.contains("Approved") }
 

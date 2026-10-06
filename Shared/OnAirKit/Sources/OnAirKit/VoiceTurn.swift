@@ -102,6 +102,12 @@ public final class VoiceTurn {
         }
     }
 
+    /// Siri gave up on "Approve?" (dismissed, or no answer): the turn ends here without sending
+    /// anything, so the question stays waiting until it expires. Only an explicit "No" denies.
+    public func abandon() {
+        isActive = false
+    }
+
     /// Hands the Mac's `.answer` to the waiting request. False when nothing waits for it (it
     /// came after Siri gave up), so the app can show it another way.
     @discardableResult
