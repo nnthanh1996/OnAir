@@ -36,7 +36,7 @@ final class Host {
         settings: feedSettings, reader: NotificationReader(), learner: learner, model: FoundationModelsRanking(),
         publish: { [weak self] in self?.router?.publishFeed($0) }
     )
-    /// Operator connection to a local OpenClaw gateway (approvals bridge, optional voice brain).
+    /// Operator connection to a local OpenClaw gateway (approvals bridge).
     private(set) var openClaw: OpenClawGateway?
     private(set) var pushNotifier: PushNotifier?
     /// Device sessions; its `connected` map says which watches are online and how.
@@ -153,26 +153,17 @@ final class Host {
         let pushNotifier = PushNotifier(hub: hub, registry: registry, router: router,
                                         credentials: { settings.credentials() })
         self.pushNotifier = pushNotifier
-        // Voice requests: on-device model proposes, the watch approves, the Mac runs it.
-        // The backend is read per request, so changing it in the menu applies to the next one.
+        // Voice requests: the chosen model proposes, the watch approves, the Mac runs it.
+        // The backend is read per request, so changing it in Preferences applies to the next one.
         let agentSettings = agentSettings
         let agent = Agent(hub: hub, propose: { request, shortcuts in
-            guard case .planner(let backend) = try await MainActor.run(body: { try agentSettings.brain() }) else {
-                throw AgentSettings.Problem.invalidURL // unreachable: OpenClaw requests are routed below
-            }
-            return try await backend.propose(request, shortcuts: shortcuts)
+            try await MainActor.run(body: { try agentSettings.backend() }).propose(request, shortcuts: shortcuts)
         })
         // The feed: phones get a snapshot on sync and every (throttled) change; ratings train it.
         let feed = feed
         router.feedProvider = { [feed] in feed.snapshot() }
         router.onFeedback = { [feed] id, signal in feed.feedback(itemId: id, signal: signal) }
-        router.askHandler = { [weak self] text in
-            if agentSettings.kind == .openClaw {
-                guard let openClaw = self?.openClaw else { return (false, "OpenClaw isn't set up on this Mac") }
-                return await openClaw.ask(text)
-            }
-            return await agent.handle(text)
-        }
+        router.askHandler = { await agent.handle($0) }
         applyOpenClawSettings()
         router.start()
         pushNotifier.start()

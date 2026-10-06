@@ -15,11 +15,10 @@ struct VoiceSection: View {
                 Picker("Model", selection: $settings.kind) {
                     Text("Apple Intelligence (on this Mac)").tag(AgentSettings.Kind.appleIntelligence)
                     Text("Local model server").tag(AgentSettings.Kind.local)
-                    Text("OpenClaw agent").tag(AgentSettings.Kind.openClaw)
                 }
                 .pickerStyle(.radioGroup)
             } footer: {
-                Text("Turns what you say on the watch into a plan. Nothing runs until you approve it on the watch.")
+                Text("Turns what you ask Siri into one action. Siri asks before anything runs on your Mac; risky ones wait for the watch.")
             }
             if settings.kind == .local {
                 Section("Local model server") {
@@ -38,7 +37,7 @@ struct VoiceSection: View {
 
     private var problem: String? {
         do {
-            _ = try settings.brain()
+            _ = try settings.backend()
             return nil
         } catch {
             return error.localizedDescription

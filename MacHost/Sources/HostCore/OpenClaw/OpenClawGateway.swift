@@ -2,12 +2,10 @@ import Foundation
 import Observation
 import OnAirKit
 
-/// Operator connection to a local OpenClaw gateway (protocol v4), with two jobs:
-/// - **Approvals bridge**: every `exec.approval.requested` becomes a watch prompt; the answer
-///   goes back as `exec.approval.resolve`. Unanswered prompts are left to the gateway's own
-///   timeout fallback, never auto-approved.
-/// - **Voice brain**: `ask` hands a spoken request to OpenClaw's agent (`agent` + `agent.wait`);
-///   any command it wants to run arrives on the watch through the bridge.
+/// Operator connection to a local OpenClaw gateway (protocol v4), bridging approvals: every
+/// `exec.approval.requested` becomes a watch prompt; the answer goes back as
+/// `exec.approval.resolve`. Unanswered prompts are left to the gateway's own timeout fallback,
+/// never auto-approved.
 @MainActor @Observable
 public final class OpenClawGateway {
     public enum State: Equatable, Sendable {
@@ -244,26 +242,6 @@ public final class OpenClawGateway {
     private func withdrawApprovals() {
         for promptId in approvalPrompts.values { hub.cancel(promptId) }
         approvalPrompts.removeAll()
-    }
-
-    // MARK: Voice brain
-
-    /// Sends a spoken request to OpenClaw's agent and waits (up to 2 min) for the run to finish.
-    public func ask(_ text: String) async -> (ok: Bool, message: String) {
-        do {
-            let accepted = try await request("agent", [
-                "message": .string(text), "idempotencyKey": .string(UUID().uuidString), "deliver": false,
-            ])
-            guard let runId = accepted["runId"]?.string else { return (true, "Sent to OpenClaw") }
-            let result = try await request("agent.wait", ["runId": .string(runId), "timeoutMs": 120_000])
-            switch result["status"]?.string {
-            case "ok", "completed", "done": return (true, "OpenClaw finished")
-            case "timeout": return (true, "OpenClaw is still working")
-            case let status: return (false, "OpenClaw run ended: \(status ?? "unknown")")
-            }
-        } catch {
-            return (false, error.localizedDescription)
-        }
     }
 
     // MARK: Helpers
