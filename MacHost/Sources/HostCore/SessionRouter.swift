@@ -213,7 +213,8 @@ public final class SessionRouter {
             let unknown = VoiceReply(speech: VoiceLines.expired)
             guard let voiceDesk else { return answer(askId, with: unknown, on: session) }
             Task {
-                let reply = await voiceDesk.confirm(askId: askId, approve: approve, from: caller)
+                let reply = await voiceDesk.confirm(askId: askId, approve: approve, from: caller,
+                                                    within: VoiceTurn.Budgets.relayed.final)
                 answer(askId, with: reply ?? unknown, on: session)
             }
         default:

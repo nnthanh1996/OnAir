@@ -16,6 +16,9 @@ public final class VoiceTurn {
         }
 
         public static let standard = Budgets(connect: .seconds(4), answer: .seconds(8), final: .seconds(8))
+        /// What the Mac allows itself for a confirm relayed from a device: a second less than the
+        /// device waits, so the Mac's own "still running" line reaches Siri in time.
+        public static let relayed = Budgets(connect: .seconds(4), answer: .seconds(7), final: .seconds(7))
     }
 
     public enum Step: Equatable, Sendable {

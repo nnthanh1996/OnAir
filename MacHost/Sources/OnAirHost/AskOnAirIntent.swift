@@ -26,7 +26,10 @@ struct AskOnAirIntent: AppIntent {
         guard !text.isEmpty else { return say(VoiceLines.unclear) }
         let desk = host.voiceDesk
         let askId = UUID()
-        let reply = await desk.ask(text, id: askId, from: .local)
+        // Siri won't wait long: past the budget it hears "still thinking" / "still running" and the
+        // work carries on (a risky action still waits for a tap; a timeout never runs anything).
+        let budgets = VoiceTurn.Budgets.standard
+        let reply = await desk.ask(text, id: askId, from: .local, within: budgets.answer)
         switch reply.next {
         case .done, .directive:
             return say(reply.speech)
@@ -41,7 +44,7 @@ struct AskOnAirIntent: AppIntent {
             } catch {
                 approve = false // "no", or Siri dismissed
             }
-            let final = await desk.confirm(askId: askId, approve: approve, from: .local)
+            let final = await desk.confirm(askId: askId, approve: approve, from: .local, within: budgets.final)
             return say(final?.speech ?? (approve ? VoiceLines.expired : VoiceLines.cancelled))
         }
     }

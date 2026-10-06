@@ -63,7 +63,13 @@ public final class VoiceDesk {
     }
 
     /// Plans a request and says what happens next. `id` is the device's askId; a `.confirm`
-    /// reply keeps it for `confirm(askId:approve:from:)`.
+    /// reply keeps it for `confirm(askId:approve:from:)`. With a `budget`, a slow plan answers
+    /// "still thinking" and keeps going: a risky or Mac action still lands as a card that waits.
+    public func ask(_ request: String, id: UUID, from caller: VoiceCaller, within budget: Duration) async -> VoiceReply {
+        let planning = Task { await ask(request, id: id, from: caller) }
+        return await Self.first(of: planning, within: budget) ?? VoiceReply(speech: VoiceLines.stillThinking)
+    }
+
     public func ask(_ request: String, id: UUID, from caller: VoiceCaller) async -> VoiceReply {
         let plan: Plan
         do {
@@ -84,8 +90,10 @@ public final class VoiceDesk {
         }
     }
 
-    /// Siri's "Approve?" was answered. Nil when this caller has no such ask.
-    public func confirm(askId: UUID, approve: Bool, from caller: VoiceCaller) async -> VoiceReply? {
+    /// Siri's "Approve?" was answered. Nil when this caller has no such ask. An approved action
+    /// that outlasts `budget` keeps running, and Siri hears it's still running.
+    public func confirm(askId: UUID, approve: Bool, from caller: VoiceCaller,
+                        within budget: Duration = VoiceTurn.Budgets.standard.final) async -> VoiceReply? {
         let now = now()
         // Kept a minute past expiry, so a late "yes" hears "expired" rather than nothing.
         entries = entries.filter { now <= $0.value.expiresAt + 60 }
@@ -99,7 +107,8 @@ public final class VoiceDesk {
             } catch {
                 return VoiceReply(speech: Self.line(for: error))
             }
-            return VoiceReply(speech: await run.value)
+            let outcome = await Self.first(of: run, within: budget)
+            return VoiceReply(speech: outcome ?? (approve ? VoiceLines.stillRunning : VoiceLines.cancelled))
         case .answer(let promptId, let option):
             // Declining leaves the question waiting for the watch.
             guard approve else { return VoiceReply(speech: VoiceLines.cancelled) }
@@ -183,7 +192,34 @@ public final class VoiceDesk {
         return VoiceReply(speech: VoiceSpeech.risky(onMac: caller == .local), next: .approveOnWatch(promptId: onWatch))
     }
 
+    /// `work`'s value, or nil if `budget` runs out first. `work` keeps going either way.
+    private static func first<T: Sendable>(of work: Task<T, Never>, within budget: Duration) async -> T? {
+        let race = Race<T?>()
+        return await withCheckedContinuation { continuation in
+            race.continuation = continuation
+            let timer = Task { @MainActor in
+                try? await Task.sleep(for: budget)
+                race.finish(nil)
+            }
+            Task { @MainActor in
+                race.finish(await work.value)
+                timer.cancel()
+            }
+        }
+    }
+
     private static func line(for error: PromptHub.AnswerError) -> String {
         error == .expired ? VoiceLines.expired : VoiceLines.alreadyAnswered
+    }
+}
+
+/// Whichever finishes first resumes the waiting caller; the other is ignored.
+@MainActor
+private final class Race<T: Sendable> {
+    var continuation: CheckedContinuation<T, Never>?
+
+    func finish(_ value: T) {
+        continuation?.resume(returning: value)
+        continuation = nil
     }
 }

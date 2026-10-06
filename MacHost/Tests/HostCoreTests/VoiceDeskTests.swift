@@ -17,16 +17,18 @@ final class VoiceDeskTests {
 
     static let openNotes = Plan(summary: "Open Notes", steps: [ActionStep(action: .openApp, argument: "Notes")], risk: .low)
 
-    func desk(_ plan: Plan = openNotes, error: Error? = nil) -> VoiceDesk {
+    func desk(_ plan: Plan = openNotes, error: Error? = nil, planning: Duration = .zero, running: Duration = .zero) -> VoiceDesk {
         VoiceDesk(
             hub: hub, activity: activity,
             feedItems: { [unowned self] in items },
             mark: { [unowned self] id, signal in marked.append("\(id) \(signal.rawValue)") },
             propose: { _, _ in
+                if planning > .zero { try await Task.sleep(for: planning) }
                 if let error { throw error }
                 return plan
             },
             execute: { [unowned self] steps in
+                if running > .zero { try? await Task.sleep(for: running) }
                 executed.append(steps)
                 return (true, "Done: \(steps.map(\.summary).joined(separator: ", "))")
             },
@@ -227,5 +229,42 @@ final class VoiceDeskTests {
 
     @Test func systemErrorsAreNotSpoken() async {
         #expect(await desk(error: CancellationError()).ask("", id: UUID(), from: .local).speech == VoiceLines.unclear)
+    }
+
+    // MARK: Budgets (the Mac intent and relayed confirms)
+
+    @Test func slowPlanningSaysStillThinkingAndRunsNothing() async {
+        let desk = desk(planning: .milliseconds(300))
+        let reply = await desk.ask("open notes", id: UUID(), from: .local, within: .milliseconds(50))
+        #expect(reply == VoiceReply(speech: VoiceLines.stillThinking))
+        // The plan still lands as a card that waits for a tap; nothing runs on a timeout.
+        let posted = await eventually { [hub] in hub.pending.count == 1 }
+        #expect(posted)
+        #expect(executed.isEmpty)
+    }
+
+    @Test func slowRiskyPlanningStillWaitsForTheWatch() async {
+        let desk = desk(plan(.runShortcut, "Wipe", risk: .high), planning: .milliseconds(300))
+        #expect(await desk.ask("run wipe", id: UUID(), from: .local, within: .milliseconds(50)).speech == VoiceLines.stillThinking)
+        let posted = await eventually { [hub] in hub.pending.count == 1 }
+        #expect(posted)
+        #expect(executed.isEmpty)
+    }
+
+    @Test func slowRunSaysStillRunningAndFinishes() async {
+        let desk = desk(running: .milliseconds(300))
+        let id = UUID()
+        #expect(await desk.ask("open notes", id: id, from: .local).next == .confirm)
+        let reply = await desk.confirm(askId: id, approve: true, from: .local, within: .milliseconds(50))
+        #expect(reply == VoiceReply(speech: VoiceLines.stillRunning))
+        let ran = await eventually { [unowned self] in executed.count == 1 }
+        #expect(ran) // the run keeps going
+    }
+
+    @Test func quickRunAnswersWithinTheBudget() async {
+        let desk = desk()
+        let id = UUID()
+        _ = await desk.ask("open notes", id: id, from: .local, within: .seconds(5))
+        #expect(await desk.confirm(askId: id, approve: true, from: .local, within: .seconds(5)) == VoiceReply(speech: "Done: Open Notes"))
     }
 }
