@@ -74,6 +74,8 @@ public enum Message: Codable, Sendable, Equatable {
     // Watch → Mac
     case register(publicKey: Data, deviceName: String, pairingToken: String, apnsToken: Data?, role: DeviceRole?)
     case ask(id: UUID, text: String)
+    /// The user's answer to a Siri "Approve?" for one of this session's own asks.
+    case confirm(askId: UUID, approve: Bool)
     case choose(promptId: UUID, optionId: String)
     case sync
     /// The device's current APNs token (it can change, and usually arrives after pairing).
@@ -90,6 +92,8 @@ public enum Message: Codable, Sendable, Equatable {
     case prompt(Prompt)
     case promptClosed(id: UUID, reason: CloseReason)
     case thinking(askId: UUID)
+    /// The Mac's reply to `.ask` or `.confirm`, sent only to the session that asked.
+    case answer(askId: UUID, reply: VoiceReply)
     /// Whether any agent on the Mac is busy, and in which app. Sent on change and in reply to `sync`.
     case activity(working: Bool, app: SourceApp?)
     case result(ok: Bool, message: String)
