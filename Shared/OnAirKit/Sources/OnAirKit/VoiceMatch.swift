@@ -24,30 +24,31 @@ public enum VoiceMatch {
         "third": 2, "3": 2, "3rd": 2, "fourth": 3, "4": 3, "4th": 3,
     ]
     private static let yesWords: Set = ["yes", "yeah", "yep", "approve", "allow", "ok", "okay", "sure"]
-    private static let noWords: Set = ["no", "nope", "deny", "reject", "dont", "cancel"]
+    private static let noWords: Set = ["no", "nope", "deny", "reject", "dont", "not", "never", "cancel"]
     /// First words of option labels that say yes / no.
     private static let approveLabels: Set = ["approve", "allow", "yes", "ok", "accept", "continue", "run"]
-    private static let denyLabels: Set = ["deny", "reject", "no", "cancel", "decline", "dont", "stop"]
+    private static let denyLabels: Set = ["deny", "reject", "no", "cancel", "decline", "dont", "never", "stop"]
 
     /// Rules in order, the first that fits anything decides: the exact label, a partial label,
-    /// an ordinal ("the second one"), a no-word, a yes-word. No-words go before yes-words so
-    /// "don't allow" denies.
+    /// an ordinal ("the second one"), a no-word, a yes-word. A request with a no-word in it
+    /// ("don't allow", "no, allow once") never picks a yes option by any rule, so it denies.
     public static func option(for spoken: String, in options: [Option]) -> OptionMatch? {
         let said = words(spoken)
         guard !said.isEmpty, !options.isEmpty else { return nil }
         let saidSet = Set(said)
         let labels = options.map { words($0.label) }
+        let negated = !saidSet.isDisjoint(with: noWords)
+        let saysYes = { (index: Int) in approveLabels.contains(labels[index].first ?? "") }
 
         let rules: [(Int) -> Bool] = [
             { labels[$0] == said },
             { let label = Set(labels[$0]); return !label.isEmpty && (label.isSubset(of: saidSet) || saidSet.isSubset(of: label)) },
             { index in ordinalIndex(in: said, count: options.count) == index },
-            { !saidSet.isDisjoint(with: noWords) && denyLabels.contains(labels[$0].first ?? "") },
-            { saidSet.isDisjoint(with: noWords) && !saidSet.isDisjoint(with: yesWords)
-                && approveLabels.contains(labels[$0].first ?? "") },
+            { negated && denyLabels.contains(labels[$0].first ?? "") },
+            { !negated && !saidSet.isDisjoint(with: yesWords) && saysYes($0) },
         ]
         for rule in rules {
-            let fits = options.indices.filter(rule)
+            let fits = options.indices.filter { rule($0) && !(negated && saysYes($0)) }
             if fits.count == 1 { return .match(options[fits[0]]) }
             if fits.count > 1 { return .ambiguous }
         }

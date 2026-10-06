@@ -30,6 +30,30 @@ struct VoiceMatchTests {
         #expect(VoiceMatch.option(for: spoken, in: approveDeny) == .match(approveDeny.first { $0.id == id }!))
     }
 
+    /// The real Claude Code permission options and the MCP default: one-word labels.
+    static let claudeAllowDeny = [Option(id: "allow", label: "Allow"), Option(id: "deny", label: "Deny")]
+    static let mcpApproveDeny = [Option(id: "approve", label: "Approve"), Option(id: "deny", label: "Deny")]
+
+    /// A negated request never picks a yes option, even when its one-word label was said.
+    @Test(arguments: [
+        (claudeAllowDeny, "don't allow"), (claudeAllowDeny, "don\u{2019}t allow"), (claudeAllowDeny, "do not allow"),
+        (claudeAllowDeny, "no, allow once"), (claudeAllowDeny, "never allow it"),
+        (mcpApproveDeny, "don't approve"), (mcpApproveDeny, "do not approve"),
+    ])
+    func negationDeniesOneWordLabels(options: [Option], spoken: String) {
+        #expect(VoiceMatch.option(for: spoken, in: options) == .match(Option(id: "deny", label: "Deny")))
+    }
+
+    @Test func negationNeverPicksAnAllowOption() {
+        #expect(VoiceMatch.option(for: "don't allow always", in: allowDeny) == .match(allowDeny[2]))
+        #expect(VoiceMatch.option(for: "no, allow once", in: allowDeny) == .match(allowDeny[2]))
+    }
+
+    @Test func plainYesStillPicksTheOneWordLabel() {
+        #expect(VoiceMatch.option(for: "allow", in: Self.claudeAllowDeny) == .match(Self.claudeAllowDeny[0]))
+        #expect(VoiceMatch.option(for: "approve", in: Self.mcpApproveDeny) == .match(Self.mcpApproveDeny[0]))
+    }
+
     @Test func unrelatedWordsMatchNothing() {
         #expect(VoiceMatch.option(for: "banana", in: allowDeny) == nil)
         #expect(VoiceMatch.option(for: "fifth", in: allowDeny) == nil)
