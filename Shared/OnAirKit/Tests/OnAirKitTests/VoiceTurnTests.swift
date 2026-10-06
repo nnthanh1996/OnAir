@@ -1,0 +1,152 @@
+import Foundation
+import Testing
+@testable import OnAirKit
+
+/// Stands in for the Mac session: records what was sent and can answer right away.
+@MainActor
+final class VoiceWire {
+    var sent: [Message] = []
+    var reply: ((Message) -> VoiceReply?)?
+    var failSend = false
+    var loseOnConfirm = false
+    weak var turn: VoiceTurn?
+
+    /// The Mac asks "Open Notes?" and then never answers the confirm.
+    static let confirmThenSilence: (Message) -> VoiceReply? = { message in
+        guard case .ask = message else { return nil }
+        return VoiceReply(speech: "Open Notes?", next: .confirm)
+    }
+
+    func send(_ message: Message) async throws {
+        sent.append(message)
+        if failSend { throw URLError(.notConnectedToInternet) }
+        if case .confirm = message, loseOnConfirm { turn?.connectionLost(); return }
+        guard let reply = reply?(message) else { return }
+        switch message {
+        case .ask(let id, _), .confirm(let id, _): _ = turn?.deliver(askId: id, reply: reply)
+        default: break
+        }
+    }
+}
+
+@MainActor
+struct VoiceTurnTests {
+    static let fast = VoiceTurn.Budgets(connect: .milliseconds(50), answer: .milliseconds(150), final: .milliseconds(150))
+
+    func turn(_ wire: VoiceWire, paired: Bool = true, connected: Bool = true) -> VoiceTurn {
+        let turn = VoiceTurn(send: { try await wire.send($0) }, isPaired: { paired },
+                             waitUntilConnected: { _ in connected }, budgets: Self.fast)
+        wire.turn = turn
+        return turn
+    }
+
+    @Test func emptyRequestIsUnclearWithoutSending() async {
+        let wire = VoiceWire()
+        #expect(await turn(wire).start("   ") == .speak(VoiceLines.unclear))
+        #expect(wire.sent.isEmpty)
+    }
+
+    @Test func notPairedSaysSo() async {
+        let wire = VoiceWire()
+        #expect(await turn(wire, paired: false).start("what's waiting") == .speak(VoiceLines.notPaired))
+        #expect(wire.sent.isEmpty)
+    }
+
+    @Test func noConnectionIsUnreachable() async {
+        let wire = VoiceWire()
+        let turn = turn(wire, connected: false)
+        #expect(await turn.start("what's waiting") == .speak(VoiceLines.unreachable))
+        #expect(!turn.isActive)
+    }
+
+    @Test func sendFailureIsUnreachable() async {
+        let wire = VoiceWire()
+        wire.failSend = true
+        #expect(await turn(wire).start("what's waiting") == .speak(VoiceLines.unreachable))
+    }
+
+    @Test func requestIsTrimmedAndCappedAt500() async {
+        let wire = VoiceWire()
+        wire.reply = { _ in VoiceReply(speech: "ok") }
+        _ = await turn(wire).start("  " + String(repeating: "a", count: 600) + "  ")
+        guard case .ask(_, let text) = wire.sent.first else { Issue.record("no ask sent"); return }
+        #expect(text.count == 500)
+    }
+
+    /// The reply arrives while `send` is still running: the turn must already be listening.
+    @Test func answerDuringSendIsHeard() async {
+        let wire = VoiceWire()
+        wire.reply = { _ in VoiceReply(speech: "Nothing is waiting.") }
+        let turn = turn(wire)
+        #expect(await turn.start("what's waiting") == .speak("Nothing is waiting."))
+        #expect(!turn.isActive)
+    }
+
+    @Test func slowMacSaysStillThinking() async {
+        let wire = VoiceWire()
+        #expect(await turn(wire).start("what's waiting") == .speak(VoiceLines.stillThinking))
+    }
+
+    @Test func lateAnswerIsNotDelivered() async {
+        let wire = VoiceWire()
+        let turn = turn(wire)
+        _ = await turn.start("what's waiting")
+        guard case .ask(let askId, _) = wire.sent.first else { Issue.record("no ask sent"); return }
+        #expect(!turn.deliver(askId: askId, reply: VoiceReply(speech: "Nothing is waiting.")))
+    }
+
+    @Test func otherRepliesBecomeSteps() async {
+        let wire = VoiceWire()
+        let promptId = UUID()
+        wire.reply = { _ in VoiceReply(speech: "That one's risky. Approve it on your watch.", next: .approveOnWatch(promptId: promptId)) }
+        #expect(await turn(wire).start("delete it") ==
+                .approveOnWatch(promptId: promptId, speech: "That one's risky. Approve it on your watch."))
+
+        wire.reply = { _ in VoiceReply(speech: "Switched to Rain.", next: .directive(.setTheme(name: "Rain"))) }
+        #expect(await turn(wire).start("use rain") == .directive(.setTheme(name: "Rain"), speech: "Switched to Rain."))
+    }
+
+    @Test func staysActiveUntilConfirmed() async {
+        let wire = VoiceWire()
+        wire.reply = { message in
+            guard case .ask = message else { return VoiceReply(speech: "Done: Open Notes") }
+            return VoiceReply(speech: "Open Notes?", next: .confirm)
+        }
+        let turn = turn(wire)
+        guard case .confirm(let askId, let speech) = await turn.start("open notes") else {
+            Issue.record("expected a confirm step"); return
+        }
+        #expect(speech == "Open Notes?")
+        #expect(turn.isActive) // the app keeps its connection while Siri asks
+        #expect(await turn.confirm(askId: askId, approve: true) == "Done: Open Notes")
+        #expect(!turn.isActive)
+        #expect(wire.sent.last == .confirm(askId: askId, approve: true))
+    }
+
+    @Test func declineSaysCancelledEvenWithoutAReply() async {
+        let wire = VoiceWire()
+        wire.reply = VoiceWire.confirmThenSilence
+        let turn = turn(wire)
+        guard case .confirm(let askId, _) = await turn.start("open notes") else { Issue.record("expected confirm"); return }
+        #expect(await turn.confirm(askId: askId, approve: false) == VoiceLines.cancelled)
+        #expect(wire.sent.last == .confirm(askId: askId, approve: false))
+    }
+
+    @Test func slowRunSaysStillRunning() async {
+        let wire = VoiceWire()
+        wire.reply = VoiceWire.confirmThenSilence
+        let turn = turn(wire)
+        guard case .confirm(let askId, _) = await turn.start("open notes") else { Issue.record("expected confirm"); return }
+        #expect(await turn.confirm(askId: askId, approve: true) == VoiceLines.stillRunning)
+    }
+
+    @Test func connectionLostAfterApproving() async {
+        let wire = VoiceWire()
+        wire.reply = VoiceWire.confirmThenSilence
+        wire.loseOnConfirm = true
+        let turn = turn(wire)
+        guard case .confirm(let askId, _) = await turn.start("open notes") else { Issue.record("expected confirm"); return }
+        #expect(await turn.confirm(askId: askId, approve: true) == VoiceLines.lostAfterApproving)
+        #expect(!turn.isActive)
+    }
+}
