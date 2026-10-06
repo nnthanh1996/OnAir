@@ -18,7 +18,7 @@ struct VoiceSection: View {
                 }
                 .pickerStyle(.radioGroup)
             } footer: {
-                Text("Turns what you ask Siri into one action. Siri asks before anything runs on your Mac; risky ones wait for the watch.")
+                Text("Turns what you ask Siri into one action. Siri asks before anything runs on your Mac; risky ones wait for a tap on the watch or in OnAir.")
             }
             if settings.kind == .local {
                 Section("Local model server") {
