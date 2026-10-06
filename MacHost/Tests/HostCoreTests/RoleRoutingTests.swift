@@ -172,6 +172,33 @@ struct RoleRoutingTests {
         #expect(await eventually { h.phone.answers == [VoiceReply(speech: "Open Notes?", next: .confirm)] })
     }
 
+    @Test func riskyVoiceRequestWaitsForATapOnTheWatch() async throws {
+        let h = await Harness.paired(watch: true, phone: false)
+        let ran = Box(false) // `Box` is in ModelStageTests.swift; a @MainActor closure can't change a captured var
+        h.router.voiceDesk = VoiceDesk(
+            hub: h.hub, activity: AgentActivity(), feedItems: { [] }, mark: { _, _ in },
+            propose: { _, _ in Plan(summary: "Run Wipe", steps: [ActionStep(action: .runShortcut, argument: "Wipe")], risk: .high) },
+            execute: { _ in
+                ran.value = true
+                return (true, "Done")
+            },
+            shortcuts: { [] })
+        let askId = UUID()
+        h.watch.send(.ask(id: askId, text: "run wipe"))
+
+        #expect(await eventually { h.watch.answers.count == 1 })
+        let card = try #require(h.hub.pending.first)
+        #expect(h.watch.answers == [VoiceReply(speech: "That one's risky. Approve it on your watch.",
+                                               next: .approveOnWatch(promptId: card.id))])
+        // Siri can't approve it by voice.
+        h.watch.send(.confirm(askId: askId, approve: true))
+        #expect(await eventually { h.watch.received.contains(.error(code: "confirm", message: "Unknown request")) })
+        #expect(!ran.value)
+        // A tap on the watch can.
+        h.watch.send(.choose(promptId: card.id, optionId: "approve"))
+        #expect(await eventually { ran.value })
+    }
+
     @Test func confirmOnlyForOwnAsk() async {
         let h = await Harness.paired(watch: true, phone: true)
         h.enableVoice()
