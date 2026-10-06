@@ -8,6 +8,24 @@ import OnAirKit
 struct ProposalValidatorTests {
     typealias Raw = ProposalValidator.RawStep
 
+    @Test func instructionsNameEveryActionAndKind() {
+        let text = AgentPrompt.instructions(shortcuts: ["Morning Routine"])
+        for id in ActionID.allCases { #expect(text.contains("- \(id.rawValue):"), "missing \(id.rawValue)") }
+        #expect(text.contains("Never mix kinds in one plan"))
+        #expect(text.contains("- Morning Routine"))
+        #expect(!text.contains("approve or deny it"))
+    }
+
+    @Test func schemaOffersEveryActionAndExplainsArguments() throws {
+        let steps = try #require((RawProposal.jsonSchema["properties"] as? [String: Any])?["steps"] as? [String: Any])
+        let items = try #require(steps["items"] as? [String: Any])
+        let properties = try #require(items["properties"] as? [String: Any])
+        let action = try #require(properties["action"] as? [String: Any])
+        #expect(action["enum"] as? [String] == ActionID.allCases.map(\.rawValue))
+        let argument = try #require((properties["argument"] as? [String: Any])?["description"] as? String)
+        #expect(argument == AgentPrompt.argumentGuide)
+    }
+
     @Test func validPlanKeepsStepsAndRaisesRiskToTheActionFloor() throws {
         let plan = try ProposalValidator.validate(
             request: "pause and run focus", summary: "  Pause music and run Focus. ",
