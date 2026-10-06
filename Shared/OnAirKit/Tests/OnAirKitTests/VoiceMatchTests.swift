@@ -8,13 +8,13 @@ struct VoiceMatchTests {
     let approveDeny = [Option(id: "approve", label: "Approve"), Option(id: "deny", label: "Deny")]
 
     @Test func wordsFoldCaseAccentsAndApostrophes() {
-        #expect(VoiceMatch.words("Don't open Café-Notes!") == ["dont", "open", "cafe", "notes"])
+        #expect(VoiceMatch.words("Don\u{2019}t open Café-Notes!") == ["dont", "open", "cafe", "notes"])
     }
 
     @Test(arguments: [
         ("allow once", "once"), ("Allow always.", "always"), ("deny", "deny"),
         ("the second one", "always"), ("2nd", "always"), ("last", "deny"), ("first", "once"),
-        ("no", "deny"), ("don't allow", "deny"), ("always", "always"),
+        ("no", "deny"), ("don't allow", "deny"), ("don\u{2019}t allow", "deny"), ("always", "always"),
     ])
     func picksOneOption(spoken: String, id: String) {
         #expect(VoiceMatch.option(for: spoken, in: allowDeny) == .match(allowDeny.first { $0.id == id }!))

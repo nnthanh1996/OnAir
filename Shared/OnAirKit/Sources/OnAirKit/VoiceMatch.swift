@@ -14,7 +14,7 @@ public enum VoiceMatch {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .lowercased()
             .replacingOccurrences(of: "'", with: "")
-            .replacingOccurrences(of: "'", with: "")
+            .replacingOccurrences(of: "\u{2019}", with: "")
             .split { !$0.isLetter && !$0.isNumber }
             .map(String.init)
     }
