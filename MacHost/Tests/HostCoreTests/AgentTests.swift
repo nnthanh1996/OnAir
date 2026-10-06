@@ -104,7 +104,7 @@ struct ProposalValidatorTests {
     @Test(arguments: ["markImportant", "setTheme", "answerPrompt"])
     func wordArgumentsMustBeSafe(action: String) {
         #expect(throws: PlanError.self) {
-            try ProposalValidator.validate(request: "", summary: "x", steps: [Raw(action: action, argument: "$(rm)")], risk: .low)
+            try ProposalValidator.validate(request: "", summary: "x", steps: [Raw(action: action, argument: "-rm")], risk: .low)
         }
     }
 
