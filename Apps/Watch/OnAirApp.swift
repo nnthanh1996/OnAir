@@ -10,14 +10,24 @@ import WatchKit
 struct OnAirApp: App {
     @WKApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var model: WatchModel
-    @State private var phoneLink = PhoneLink()
-    @State private var themes = ThemeStore()
+    @State private var phoneLink: PhoneLink
+    @State private var themes: ThemeStore
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let model = WatchModel()
+        let phoneLink = PhoneLink()
+        let themes = ThemeStore()
+        phoneLink.model = model
+        phoneLink.themes = themes
+        themes.onChoose = { [phoneLink] id in phoneLink.sendChosenTheme(id) }
+        phoneLink.activate()
         _model = State(initialValue: model)
-        AppDependencyManager.shared.add(dependency: model) // for Siri's "Ask OnAir"
+        _phoneLink = State(initialValue: phoneLink)
+        _themes = State(initialValue: themes)
+        // For Siri's "Ask OnAir", which can run before any window.
+        AppDependencyManager.shared.add(dependency: model)
+        AppDependencyManager.shared.add(dependency: themes)
     }
 
     var body: some Scene {
@@ -27,10 +37,6 @@ struct OnAirApp: App {
                 .fontDesign(themes.theme.font.design)
                 .task {
                     appDelegate.model = model
-                    phoneLink.model = model
-                    phoneLink.themes = themes
-                    themes.onChoose = { [phoneLink] id in phoneLink.sendChosenTheme(id) }
-                    phoneLink.activate()
                     #if DEBUG
                     // Pairing without the iPhone app (e.g. a lone watch simulator):
                     //   xcrun simctl launch <watch> com.alannguyen.onair.watch -pairURL 'onair://pair?d=…'
@@ -44,7 +50,8 @@ struct OnAirApp: App {
             // watchOS suspends background apps and their sockets; reconnect when we're back.
             switch phase {
             case .active: model.connect()
-            case .background: model.disconnect()
+            // Not while Siri is mid-request: it runs us in the background and needs the link.
+            case .background: if !model.voice.isActive { model.disconnect() }
             default: break
             }
         }
