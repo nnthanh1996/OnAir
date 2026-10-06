@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import UIKit
 import OnAirKit
@@ -10,7 +11,7 @@ import OnAirKit
 struct OnAirPhoneApp: App {
     @State private var bridge: WatchBridge
     @State private var model: PhoneModel
-    @State private var library = ThemeLibrary()
+    @State private var library: ThemeLibrary
     @State private var tab = Tab.pair
     @State private var themeProblem: String?
     @State private var pairingRequested = false
@@ -20,8 +21,18 @@ struct OnAirPhoneApp: App {
 
     init() {
         let bridge = WatchBridge()
+        let library = ThemeLibrary()
+        let model = PhoneModel(bridge: bridge)
+        library.onSelect = { bridge.sendTheme($0) }
+        bridge.onThemeChosen = { library.select($0) } // the watch's own picker chose one
+        bridge.activate()
         _bridge = State(initialValue: bridge)
-        _model = State(initialValue: PhoneModel(bridge: bridge))
+        _library = State(initialValue: library)
+        _model = State(initialValue: model)
+        // For Siri's "Ask OnAir", which can run before any window.
+        AppDependencyManager.shared.add(dependency: model)
+        AppDependencyManager.shared.add(dependency: bridge)
+        AppDependencyManager.shared.add(dependency: library)
     }
 
     var body: some Scene {
@@ -47,9 +58,6 @@ struct OnAirPhoneApp: App {
             // White status bar and controls on a dark sky, dark ones on a pale theme like Paper.
             .preferredColorScheme(library.selected.sky(.listening).darkText ? .light : .dark)
             .task {
-                library.onSelect = { bridge.sendTheme($0) }
-                bridge.onThemeChosen = { library.select($0) } // the watch's own picker chose one
-                bridge.activate()
                 bridge.sendTheme(library.selected)
                 bridge.sendLibrary(library.all)
                 // Open on the feed once this iPhone is paired with a Mac (or has one cached).
@@ -58,7 +66,8 @@ struct OnAirPhoneApp: App {
             .onChange(of: scenePhase, initial: true) { _, phase in
                 switch phase {
                 case .active: model.connect()
-                case .background: model.disconnect()
+                // Not while Siri is mid-request: it runs us in the background and needs the link.
+                case .background: if !model.voice.isActive { model.disconnect() }
                 default: break
                 }
             }

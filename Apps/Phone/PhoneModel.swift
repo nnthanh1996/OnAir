@@ -13,6 +13,8 @@ private let log = Logger(subsystem: "com.alannguyen.onair", category: "phone")
 @MainActor @Observable
 final class PhoneModel {
     @ObservationIgnored let session: MacSession
+    /// One spoken request at a time, for Siri's "Ask OnAir".
+    @ObservationIgnored let voice: VoiceTurn
     @ObservationIgnored private let bridge: WatchBridge
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -43,7 +45,13 @@ final class PhoneModel {
         self.bridge = bridge
         let defaults = UserDefaults(suiteName: "phone.mac")!
         self.defaults = defaults
-        session = MacSession(role: .phone, deviceName: { UIDevice.current.name }, defaults: defaults)
+        let session = MacSession(role: .phone, deviceName: { UIDevice.current.name }, defaults: defaults)
+        self.session = session
+        voice = VoiceTurn(
+            send: { try await session.send($0) },
+            isPaired: { session.mac != nil },
+            waitUntilConnected: { await session.waitUntilConnected(timeout: $0) }
+        )
         cache = FeedCache.load(from: defaults)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-seedFeed") { cache = Self.seed }
@@ -59,8 +67,13 @@ final class PhoneModel {
         }
         session.onMessage = { [weak self] message in self?.handle(message) }
         session.onStatusChange = { [weak self] in
+            guard let self else { return }
+            guard self.session.isConnected else {
+                self.voice.connectionLost() // Siri hears "lost" now, not after the wait
+                return
+            }
             // Feedback queued while the connection was still being set up goes now.
-            guard let self, self.session.isConnected, !self.cache.queuedFeedback.isEmpty else { return }
+            guard !self.cache.queuedFeedback.isEmpty else { return }
             Task { await self.flush(using: self.session.send) }
         }
         session.onForgotten = { [weak self] in
@@ -119,6 +132,10 @@ final class PhoneModel {
             handOff(token: token, expiresAt: expiresAt)
         case .error(let code, _):
             log.error("Mac error \(code, privacy: .public)")
+        case .answer(let askId, let reply):
+            if !voice.deliver(askId: askId, reply: reply) {
+                log.info("Late voice answer dropped") // Siri already gave up; never log its words
+            }
         default:
             break
         }
