@@ -10,6 +10,28 @@ public struct Device: Codable, Sendable, Identifiable, Equatable {
     public let publicKey: Data
     public var apnsToken: Data?
     public let pairedAt: Date
+    public var role: DeviceRole
+
+    public init(keyId: String, name: String, publicKey: Data, apnsToken: Data?, pairedAt: Date, role: DeviceRole = .watch) {
+        self.keyId = keyId
+        self.name = name
+        self.publicKey = publicKey
+        self.apnsToken = apnsToken
+        self.pairedAt = pairedAt
+        self.role = role
+    }
+
+    enum CodingKeys: String, CodingKey { case keyId, name, publicKey, apnsToken, pairedAt, role }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        keyId = try c.decode(String.self, forKey: .keyId)
+        name = try c.decode(String.self, forKey: .name)
+        publicKey = try c.decode(Data.self, forKey: .publicKey)
+        apnsToken = try c.decodeIfPresent(Data.self, forKey: .apnsToken)
+        pairedAt = try c.decode(Date.self, forKey: .pairedAt)
+        role = try c.decodeIfPresent(DeviceRole.self, forKey: .role) ?? .watch
+    }
 }
 
 /// Paired devices, persisted as JSON. Holds only public keys, but is kept owner-only anyway.
@@ -35,14 +57,18 @@ public final class DeviceRegistry {
         devices.first { $0.keyId == keyId }.flatMap { try? P256.Signing.PublicKey(x963Representation: $0.publicKey) }
     }
 
-    public func add(publicKey: P256.Signing.PublicKey, name: String, apnsToken: Data?) throws {
+    public func add(publicKey: P256.Signing.PublicKey, name: String, apnsToken: Data?, role: DeviceRole = .watch) throws {
         let device = Device(
             keyId: publicKey.keyId, name: name, publicKey: publicKey.x963Representation,
-            apnsToken: apnsToken, pairedAt: .now
+            apnsToken: apnsToken, pairedAt: .now, role: role
         )
         devices.removeAll { $0.keyId == device.keyId }
         devices.append(device)
         try save()
+    }
+
+    public func role(for keyId: String) -> DeviceRole? {
+        devices.first { $0.keyId == keyId }?.role
     }
 
     /// Records (or clears, with nil) the device's push token. Unknown devices are ignored.

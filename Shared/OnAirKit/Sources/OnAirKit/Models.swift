@@ -72,22 +72,43 @@ public enum CloseReason: String, Codable, Sendable {
 /// Every message either side can send. Either side may send at any time (full duplex).
 public enum Message: Codable, Sendable, Equatable {
     // Watch → Mac
-    case register(publicKey: Data, deviceName: String, pairingToken: String, apnsToken: Data?)
+    case register(publicKey: Data, deviceName: String, pairingToken: String, apnsToken: Data?, role: DeviceRole?)
     case ask(id: UUID, text: String)
+    /// The user's answer to a Siri "Approve?" for one of this session's own asks.
+    case confirm(askId: UUID, approve: Bool)
     case choose(promptId: UUID, optionId: String)
     case sync
     /// The device's current APNs token (it can change, and usually arrives after pairing).
     case pushToken(Data)
     /// The user unpaired this watch: the Mac forgets it and closes the session.
     case unpair
+    /// Phone → Mac: feedback on a feed item.
+    case feedback(itemId: String, signal: FeedSignal)
+    /// Phone → Mac: "give me a one-time code so my watch can pair".
+    case watchCodeRequest
 
     // Mac → Watch
     case registered
     case prompt(Prompt)
     case promptClosed(id: UUID, reason: CloseReason)
     case thinking(askId: UUID)
+    /// The Mac's reply to `.ask` or `.confirm`, sent only to the session that asked.
+    case answer(askId: UUID, reply: VoiceReply)
     /// Whether any agent on the Mac is busy, and in which app. Sent on change and in reply to `sync`.
     case activity(working: Bool, app: SourceApp?)
     case result(ok: Bool, message: String)
     case error(code: String, message: String)
+
+    // Mac → Phone
+    /// The whole feed, highest priority first (a full snapshot, at most 50 items).
+    case feed(version: Int, items: [FeedItem])
+    case watchCode(token: String, expiresAt: Date)
+}
+
+extension Message {
+    /// The role a `register` declares; devices that predate roles are watches.
+    public var registerRole: DeviceRole? {
+        guard case .register(_, _, _, _, let role) = self else { return nil }
+        return role ?? .watch
+    }
 }

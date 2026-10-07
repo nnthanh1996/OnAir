@@ -1,12 +1,15 @@
 import SwiftUI
 import OnAirKit
 
-/// The Watch tab: the pairing screen while the watch has no Mac, otherwise the watch's status.
+/// The Watch tab: the pairing screen while the watch has no Mac (or pairing was asked for),
+/// otherwise the watch's status.
 struct PairTab: View {
     let bridge: WatchBridge
+    let model: PhoneModel
+    /// Pairing asked for while the watch already has a Mac (another Mac, or this iPhone).
+    @Binding var pairingAnotherMac: Bool
     /// The theme both devices use, for the live watch picture and the glow.
     @Environment(\.watchTheme) private var theme
-    @State private var pairingAnotherMac = false
 
     var body: some View {
         if let snapshot = bridge.pairedWatch, !pairingAnotherMac {
@@ -14,14 +17,18 @@ struct PairTab: View {
                             reconnectState: bridge.reconnectState, reconnect: bridge.reconnect,
                             pairAnother: { pairingAnotherMac = true }, unpair: bridge.unpair)
         } else {
-            PairingView(bridge: bridge)
+            PairingView(bridge: bridge, model: model)
                 .overlay(alignment: .topLeading) {
-                    if pairingAnotherMac {
+                    if pairingAnotherMac && bridge.pairedWatch != nil {
                         Button("Cancel") { pairingAnotherMac = false }.padding()
                     }
                 }
                 // Once the watch reports a (new) Mac, show its status again.
                 .onChange(of: bridge.watch?.mac) { _, mac in if mac != nil { pairingAnotherMac = false } }
+                // This iPhone just paired and the watch already has a Mac: back to its status.
+                .onChange(of: model.isPaired) { _, paired in
+                    if paired, bridge.pairedWatch != nil { pairingAnotherMac = false }
+                }
         }
     }
 }
@@ -49,9 +56,11 @@ struct WatchStatusView: View {
 
     var body: some View {
         SkyScreen(theme: theme, state: connected ? .listening : .offline) {
-            // Refresh countdowns and drop expired questions without waiting for the watch.
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let waiting = snapshot.pending.filter { $0.expiresAt > context.date }
+            // Drop expired questions without waiting for the watch: redrawn as each one expires
+            // rather than every second (the countdowns tick by themselves).
+            TimelineView(.explicit(snapshot.pending.map(\.expiresAt))) { _ in
+                let now = Date.now
+                let waiting = snapshot.pending.filter { $0.expiresAt > now }
                 // A list, for the swipe action; rows are transparent so the sky shows.
                 List {
                     row { hero(waiting: waiting.count) }
@@ -69,14 +78,6 @@ struct WatchStatusView: View {
                                 }
                                 .tint(.red)
                             }
-                    }
-                    if !live {
-                        row {
-                            Text("As of \(snapshot.updatedAt, style: .relative) ago. Open OnAir on your watch for live status.")
-                                .font(.footnote).opacity(0.8)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity)
-                        }
                     }
                     row {
                         Text(waiting.isEmpty ? "WAITING FOR YOUR ANSWER" : "WAITING FOR YOUR ANSWER · \(waiting.count)")
@@ -96,16 +97,16 @@ struct WatchStatusView: View {
                 .scrollContentBackground(.hidden)
                 .listRowSpacing(0)
             }
-        }
-        .safeAreaInset(edge: .bottom) {
-            Button(action: pairAnother) {
-                Label("Pair with a different Mac", systemImage: "arrow.triangle.2.circlepath")
-                    .frame(maxWidth: .infinity)
+            // Inside the sky, so the button takes its glass and ink.
+            .safeAreaInset(edge: .bottom) {
+                Button(action: pairAnother) {
+                    Label("Pair with a different Mac", systemImage: "arrow.triangle.2.circlepath")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.cabinGlass)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
             }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 8)
         }
         .alert("Unpair your watch?", isPresented: $confirmingUnpair) {
             Button("Unpair", role: .destructive, action: unpair)
@@ -127,11 +128,18 @@ struct WatchStatusView: View {
     private func hero(waiting: Int) -> some View {
         let (title, detail) = describe(waiting: waiting)
         return VStack(spacing: 16) {
-            OnAirChip(live: connected)
+            // On air only when that's true now: a snapshot from a closed watch app is last known.
+            OnAirChip(live: connected && live)
             Porthole(width: 132) {}
             VStack(spacing: 4) {
                 Text(title).font(.title.weight(.semibold))
                 if let detail { Text(detail).font(.subheadline).opacity(0.85) }
+                if !live {
+                    // A clock time, like the Activity tab: a relative one ticks every second.
+                    Text("As of \(snapshot.updatedAt, format: .dateTime.hour().minute()) · Open OnAir on your watch for live status")
+                        .font(.footnote).opacity(0.75)
+                        .padding(.top, 4)
+                }
             }
             .multilineTextAlignment(.center)
         }

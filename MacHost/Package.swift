@@ -1,17 +1,13 @@
 // swift-tools-version: 6.2
-import Foundation
 import PackageDescription
 
-// The host is a bare executable, so its Info.plist (privacy usage strings for Bluetooth and
-// local network) is embedded into the binary's __TEXT,__info_plist section.
-let hostInfoPlist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    .appendingPathComponent("Support/OnAirHost-Info.plist").path
-
+// The Mac app itself is the `OnAirMac` target in Apps/project.yml (Xcode writes the App Intents
+// metadata Siri reads; SwiftPM doesn't). This package holds everything testable, and `onair`.
 let package = Package(
     name: "MacHost",
     platforms: [.macOS(.v26)],
     products: [
-        .executable(name: "OnAirHost", targets: ["OnAirHost"]),
+        .library(name: "HostCore", targets: ["HostCore"]),
         .executable(name: "onair", targets: ["onair"]),
     ],
     dependencies: [
@@ -25,13 +21,6 @@ let package = Package(
             "OnAirKit",
             .product(name: "X509", package: "swift-certificates"),
         ]),
-        // Menu-bar app (debug UI for now; transports and agents arrive in later steps).
-        .executableTarget(
-            name: "OnAirHost",
-            dependencies: ["HostCore", "OnAirKit"],
-            linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
-                                           "-Xlinker", "__info_plist", "-Xlinker", hostInfoPlist])]
-        ),
         // `onair ask …` — lives here to share the socket protocol types with the host.
         .executableTarget(name: "onair", dependencies: ["HostCore", "OnAirKit"]),
         .testTarget(name: "HostCoreTests", dependencies: ["HostCore", "OnAirKit"]),

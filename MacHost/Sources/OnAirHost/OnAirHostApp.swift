@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import CoreImage.CIFilterBuiltins
 import HostCore
@@ -27,7 +28,38 @@ final class Host {
     let pushSettings = PushSettings()
     let agentSettings = AgentSettings()
     let openClawSettings = OpenClawSettings()
-    /// Operator connection to a local OpenClaw gateway (approvals bridge, optional voice brain).
+    let feedSettings = FeedSettings()
+    /// Which pane the main window shows; owned here so Siri can open it on Approvals.
+    let windowState = MainWindowState()
+    /// Opens (or brings forward) the main window. Set by the menu bar label, which exists from launch.
+    @ObservationIgnored var openMainWindow: (() -> Void)?
+
+    /// Shows the waiting questions, e.g. after Siri said "Approve it in OnAir."
+    func showApprovals() {
+        windowState.pane = .approvals
+        openMainWindow?()
+    }
+    /// Feedback from the phone (important / not important), kept on disk.
+    let learner = Learner(file: Host.learnerFile)
+    /// Ranked activity for the phone. Built in `init`; it publishes through the router once
+    /// that exists (after the Keychain unlock), and sends nothing before.
+    @ObservationIgnored private(set) lazy var feed = FeedEngine(
+        settings: feedSettings, reader: NotificationReader(), learner: learner, model: FoundationModelsRanking(),
+        publish: { [weak self] in self?.router?.publishFeed($0) }
+    )
+    /// Siri's requests from every device. Lazy, so Siri on this Mac works before `start(with:)`.
+    /// The model is read per request, so changing it in Preferences applies to the next one.
+    @ObservationIgnored private(set) lazy var voiceDesk = VoiceDesk(
+        hub: hub, activity: activity,
+        feedItems: { [weak self] in self?.feed.items ?? [] },
+        mark: { [weak self] id, signal in self?.feed.feedback(itemId: id, signal: signal) },
+        propose: { [agentSettings] request, shortcuts in
+            try await MainActor.run(body: { try agentSettings.backend() }).propose(request, shortcuts: shortcuts)
+        },
+        execute: { await ActionRunner().run($0) },
+        shortcuts: { (try? await ActionRunner.shortcutNames()) ?? [] }
+    )
+    /// Operator connection to a local OpenClaw gateway (approvals bridge).
     private(set) var openClaw: OpenClawGateway?
     private(set) var pushNotifier: PushNotifier?
     /// Device sessions; its `connected` map says which watches are online and how.
@@ -37,7 +69,7 @@ final class Host {
     /// Short fingerprint of this Mac's key, as watches and the iPhone app show it.
     private(set) var macFingerprint: String?
     private(set) var keychain = KeychainAccess.notNeeded
-    /// Keychain and privacy permissions, for the Settings › Permissions pane.
+    /// Keychain and privacy permissions, for the Preferences › Permissions section.
     @ObservationIgnored private(set) lazy var permissions = Permissions(
         keychain: { [weak self] in self?.keychain ?? .notNeeded },
         unlockKeychain: { [weak self] in await self?.unlock() },
@@ -52,8 +84,21 @@ final class Host {
     @ObservationIgnored private var listening: Task<Void, Never>?
 
     init() {
-        NSApplication.shared.setActivationPolicy(.accessory) // menu bar only, no Dock icon
-        localSocket = LocalSocketServer(hub: hub, activity: activity)
+        // `feed` is lazy and `self` isn't usable yet, so deliver through a box filled in below.
+        let delivery = Delivery()
+        localSocket = LocalSocketServer(hub: hub, activity: activity) { request, app in
+            await delivery.feed?.notify(request, app: app)
+        } agentFeed: {
+            delivery.feed?.agentItems() ?? []
+        }
+        // The feed runs from launch, independent of pairing and the Keychain; it publishes
+        // through the router only once that exists.
+        delivery.feed = feed
+        feed.start(hub: hub, activity: activity)
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.feed.stop() }
+        }
         Task { [localSocket] in
             do { try await localSocket.start() } catch { errors.append("Local socket failed: \(error)") }
         }
@@ -131,22 +176,11 @@ final class Host {
         let pushNotifier = PushNotifier(hub: hub, registry: registry, router: router,
                                         credentials: { settings.credentials() })
         self.pushNotifier = pushNotifier
-        // Voice requests: on-device model proposes, the watch approves, the Mac runs it.
-        // The backend is read per request, so changing it in the menu applies to the next one.
-        let agentSettings = agentSettings
-        let agent = Agent(hub: hub, propose: { request, shortcuts in
-            guard case .planner(let backend) = try await MainActor.run(body: { try agentSettings.brain() }) else {
-                throw AgentSettings.Problem.invalidURL // unreachable: OpenClaw requests are routed below
-            }
-            return try await backend.propose(request, shortcuts: shortcuts)
-        })
-        router.askHandler = { [weak self] text in
-            if agentSettings.kind == .openClaw {
-                guard let openClaw = self?.openClaw else { return (false, "OpenClaw isn't set up on this Mac") }
-                return await openClaw.ask(text)
-            }
-            return await agent.handle(text)
-        }
+        // The feed: phones get a snapshot on sync and every (throttled) change; ratings train it.
+        let feed = feed
+        router.feedProvider = { [feed] in feed.snapshot() }
+        router.onFeedback = { [feed] id, signal in feed.feedback(itemId: id, signal: signal) }
+        router.voiceDesk = voiceDesk
         applyOpenClawSettings()
         router.start()
         pushNotifier.start()
@@ -177,6 +211,7 @@ final class Host {
     }
 
     private static let wifiPortKey = "wifiPort"
+    static let learnerFile = URL.applicationSupportDirectory.appending(path: "OnAir/feedback.json")
 
     func revoke(_ device: Device) {
         do { try router?.revoke(device.keyId) } catch { errors.append("Could not remove \(device.name): \(error)") }
@@ -187,11 +222,20 @@ final class Host {
 struct OnAirHostApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var host: Host
+    @State private var windowPolicy: WindowPolicy
 
     init() {
         // Before anything reads its settings.
         Self.adoptSettingsFromWatchClaw()
-        _host = State(initialValue: Host())
+        let host = Host()
+        let policy = WindowPolicy(settings: host.feedSettings)
+        // Menu bar only until the main window opens (Info.plist's LSUIElement keeps launch at
+        // login from flashing a Dock icon; the policy flips at runtime).
+        policy.applyAtLaunch()
+        _host = State(initialValue: host)
+        _windowPolicy = State(initialValue: policy)
+        // Before any scene: Siri can launch the app in the background to run "Ask OnAir".
+        AppDependencyManager.shared.add(dependency: host)
     }
 
     /// Settings kept under the app's earlier name (WatchClaw: APNs IDs, OpenClaw URL, the last
@@ -213,16 +257,24 @@ struct OnAirHostApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("OnAir Settings", id: SettingsView.windowID) {
-            SettingsView(host: host)
+        Window("OnAir", id: MainWindow.windowID) {
+            MainWindow(host: host, state: host.windowState, policy: windowPolicy)
         }
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 720, height: 520)
+        .defaultSize(width: 900, height: 600)
+        // Shown at launch only when OnAir doesn't stay in the menu bar; never restored.
+        .defaultLaunchBehavior(host.feedSettings.keepInMenuBar ? .suppressed : .presented)
+        .restorationBehavior(.disabled)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                PreferencesCommand(state: host.windowState)
+            }
+        }
     }
 }
 
-/// Opening the app again while it runs (Spotlight, Finder, `open`) shows Settings, where pairing
-/// is too. The menu bar icon is the only other way in, and macOS hides icons that don't fit
+/// Opening the app again while it runs (Spotlight, Finder, `open`) shows the main window, where
+/// pairing is too. The menu bar icon is the only other way in, and macOS hides icons that don't fit
 /// beside the notch.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -234,7 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// The menu bar icon. It exists from launch, so it hands the app delegate a way to open Settings.
+/// The menu bar icon. It exists from launch, so it hands the app delegate a way to open the main window.
 private struct MenuBarLabel: View {
     let host: Host
     let appDelegate: AppDelegate
@@ -243,10 +295,18 @@ private struct MenuBarLabel: View {
     var body: some View {
         Image(systemName: host.hub.pending.isEmpty ? "applewatch" : "applewatch.radiowaves.left.and.right")
             .onAppear {
-                appDelegate.onReopen = {
-                    openWindow(id: SettingsView.windowID)
+                let open = {
+                    openWindow(id: MainWindow.windowID)
                     NSApplication.shared.activate()
                 }
+                appDelegate.onReopen = open
+                host.openMainWindow = open
             }
     }
+}
+
+/// Lets the local socket reach the feed, which is created after the socket server.
+@MainActor
+private final class Delivery {
+    var feed: FeedEngine?
 }

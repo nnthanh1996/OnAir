@@ -141,3 +141,36 @@ struct SimulatorE2ETests {
         try await Task.sleep(for: .seconds(5))
     }
 }
+
+/// Always-on phone-role run through the same router the simulator tests use: an approved phone gets the
+/// feed, a watch in the same run gets none, and a phone's feedback reaches FeedEngine.feedback.
+@MainActor
+struct PhoneRoleE2ETests {
+    @Test func phoneReceivesFeedWatchDoesNotAndFeedbackReachesEngine() async {
+        let h = await Harness.paired(watch: true, phone: true)
+        let learner = Learner(file: FileManager.default.temporaryDirectory
+            .appending(path: "learner-\(UUID().uuidString)/feedback.json"))
+        let engine = FeedEngine(settings: FeedSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!),
+                                reader: NotificationReader(directory: URL(filePath: "/nonexistent")),
+                                learner: learner, model: nil, publish: { _ in },
+                                pollInterval: .seconds(3600), now: { .now }, publishInterval: .zero,
+                                appName: { _ in nil })
+        h.router.onFeedback = { [engine] id, signal in engine.feedback(itemId: id, signal: signal) }
+        engine.start(hub: h.hub, activity: AgentActivity())
+        defer { engine.stop() }
+
+        let item = ActivityEvent(id: "e2e:1", source: .macApp, kind: .notification, bundleID: "com.apple.mail",
+                                 appName: "Mail", sender: nil, title: "hi", body: "body", date: .now, grouped: 1)
+        await engine.ingest([item])
+        h.router.publishFeed(engine.snapshot())
+
+        func feeds(_ d: RoleTestDevice) -> [[String]] {
+            d.received.compactMap { if case .feed(_, let items) = $0 { items.map(\.id) } else { nil } }
+        }
+        #expect(await eventually { feeds(h.phone).contains { $0.contains("e2e:1") } })
+        #expect(feeds(h.watch).isEmpty)
+
+        h.phone.send(.feedback(itemId: "e2e:1", signal: .important))
+        #expect(await eventually { learner.eventCount == 1 })
+    }
+}

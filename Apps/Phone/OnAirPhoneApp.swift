@@ -1,23 +1,50 @@
+import AppIntents
 import SwiftUI
 import UIKit
 import OnAirKit
 
-/// The iPhone app gets the Mac's pairing code onto the watch and chooses the watch's theme.
-/// Pairing codes arrive by the in-app scanner, the Camera app (via the onair:// link), or
-/// paste; themes by `.onairtheme` files or onair://theme links.
+/// The iPhone app pairs itself with the Mac (and hands the watch a code of its own, so one scan
+/// pairs both), shows the Mac's activity feed, and chooses the watch's theme. Pairing codes
+/// arrive by the in-app scanner, the Camera app (via the onair:// link), or paste; themes by
+/// `.onairtheme` files or onair://theme links.
 @main
 struct OnAirPhoneApp: App {
-    @State private var bridge = WatchBridge()
-    @State private var library = ThemeLibrary()
+    @State private var bridge: WatchBridge
+    @State private var model: PhoneModel
+    @State private var library: ThemeLibrary
     @State private var tab = Tab.pair
     @State private var themeProblem: String?
+    @State private var pairingRequested = false
+    @Environment(\.scenePhase) private var scenePhase
 
-    enum Tab { case pair, themes }
+    enum Tab { case activity, pair, themes }
+
+    init() {
+        let bridge = WatchBridge()
+        let library = ThemeLibrary()
+        let model = PhoneModel(bridge: bridge)
+        library.onSelect = { bridge.sendTheme($0) }
+        bridge.onThemeChosen = { library.select($0) } // the watch's own picker chose one
+        bridge.activate()
+        _bridge = State(initialValue: bridge)
+        _library = State(initialValue: library)
+        _model = State(initialValue: model)
+        // For Siri's "Ask OnAir", which can run before any window.
+        AppDependencyManager.shared.add(dependency: model)
+        AppDependencyManager.shared.add(dependency: bridge)
+        AppDependencyManager.shared.add(dependency: library)
+    }
 
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
-                PairTab(bridge: bridge)
+                ActivityTab(model: model, showPairing: {
+                    pairingRequested = true
+                    tab = .pair
+                })
+                .tabItem { Label("Activity", systemImage: "list.bullet.rectangle") }
+                .tag(Tab.activity)
+                PairTab(bridge: bridge, model: model, pairingAnotherMac: $pairingRequested)
                     .tabItem { Label("Watch", systemImage: "applewatch.radiowaves.left.and.right") }
                     .tag(Tab.pair)
                 ThemesView(library: library)
@@ -31,12 +58,21 @@ struct OnAirPhoneApp: App {
             // White status bar and controls on a dark sky, dark ones on a pale theme like Paper.
             .preferredColorScheme(library.selected.sky(.listening).darkText ? .light : .dark)
             .task {
-                library.onSelect = { bridge.sendTheme($0) }
-                bridge.onThemeChosen = { library.select($0) } // the watch's own picker chose one
-                bridge.activate()
                 bridge.sendTheme(library.selected)
                 bridge.sendLibrary(library.all)
+                // Open on the feed once this iPhone is paired with a Mac (or has one cached).
+                if model.isPaired || !model.items.isEmpty { tab = .activity }
             }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                switch phase {
+                case .active: model.connect()
+                // Not while Siri is mid-request: it runs us in the background and needs the link.
+                case .background: if !model.voice.isActive { model.disconnect() }
+                default: break
+                }
+            }
+            // Pairing finished: show the feed rather than the pairing steps.
+            .onChange(of: model.isPaired) { _, paired in if paired { tab = .activity } }
             .onChange(of: library.installed) { _, _ in bridge.sendLibrary(library.all) }
             .onOpenURL(perform: open)
             .alert("Couldn't install theme", isPresented: .constant(themeProblem != nil)) {
@@ -59,7 +95,9 @@ struct OnAirPhoneApp: App {
         }
         guard let themeData else {
             tab = .pair
-            return bridge.send(url.absoluteString)
+            pairingRequested = true
+            Task { await model.pair(with: url) }
+            return
         }
         tab = .themes
         do {
@@ -75,6 +113,7 @@ struct OnAirPhoneApp: App {
 /// to the watch. The latest attempt's status shows under the steps.
 struct PairingView: View {
     let bridge: WatchBridge
+    let model: PhoneModel
     @State private var scanning = false
     @Environment(\.watchTheme) private var theme
 
@@ -90,8 +129,10 @@ struct PairingView: View {
                     .padding(.top, 32)
 
                     VStack(spacing: 8) {
-                        Text("Pair your Apple Watch").font(.title.bold())
-                        Text("Connect it to OnAir on your Mac. You approve the pairing there.")
+                        Text(model.isPaired ? "Pair your watch" : "Pair with your Mac").font(.title.bold())
+                        Text(model.isPaired
+                             ? "This iPhone is connected. Scan the code again to connect your Apple Watch too. You approve it on your Mac."
+                             : "One scan connects this iPhone and your Apple Watch to OnAir on your Mac. You approve each one there.")
                             .opacity(0.85)
                     }
                     .multilineTextAlignment(.center)
@@ -107,18 +148,19 @@ struct PairingView: View {
                     .frame(maxWidth: .infinity)
                     .cabinGlass(in: .rect(cornerRadius: 28))
 
+                    PhoneStatusView(status: model.status, notice: model.notice)
                     StatusView(status: bridge.status)
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 24)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom) { actions } // inside the sky, for the glass and ink
         }
-        .safeAreaInset(edge: .bottom) { actions }
         .sheet(isPresented: $scanning) {
             QRScanner { link in
                 scanning = false
-                bridge.send(link)
+                Task { await model.pair(withLink: link) }
             }
             .ignoresSafeArea()
         }
@@ -149,11 +191,12 @@ struct PairingView: View {
             .disabled(!QRScanner.isAvailable)
 
             Button {
-                bridge.send(UIPasteboard.general.string ?? "")
+                let link = UIPasteboard.general.string ?? ""
+                Task { await model.pair(withLink: link) }
             } label: {
                 Label("Paste a pairing link", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.cabinGlass)
         }
         .controlSize(.large)
         .padding(.horizontal, 24)
@@ -184,5 +227,27 @@ private struct StatusView: View {
         Label { text } icon: { Image(systemName: symbol).foregroundStyle(color) }
             .font(.callout)
             .glassCard()
+    }
+}
+
+/// This iPhone's own pairing: waiting for approval, paired, or what went wrong.
+private struct PhoneStatusView: View {
+    let status: MacSession.Status
+    let notice: String?
+
+    var body: some View {
+        if status == .pairing {
+            ProgressView("Click **Approve** for this iPhone on your Mac…").frame(maxWidth: .infinity).glassCard()
+        } else if let notice {
+            Label { Text(verbatim: notice) } icon: { Image(systemName: "iphone").foregroundStyle(.orange) }
+                .font(.callout)
+                .glassCard()
+        } else if case .connected = status {
+            Label { Text("This iPhone is connected to your Mac.") } icon: {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            }
+            .font(.callout)
+            .glassCard()
+        }
     }
 }

@@ -58,7 +58,7 @@ public struct Frame: Codable, Sendable {
     /// key it registers (proof of possession). Returns that key alongside the envelope.
     public func openRegistration() throws -> (Envelope, P256.Signing.PublicKey) {
         guard let unverified = try? Coding.decoder.decode(Envelope.self, from: payload),
-              case .register(let publicKey, _, _, _) = unverified.message,
+              case .register(let publicKey, _, _, _, _) = unverified.message,
               let key = try? P256.Signing.PublicKey(x963Representation: publicKey),
               key.keyId == keyId
         else { throw Failure.malformed }

@@ -77,10 +77,6 @@ final class FakeGateway {
             }
         case "exec.approval.resolve":
             respond(to: frame, ok: true, payload: ["ok": true])
-        case "agent":
-            respond(to: frame, ok: true, payload: ["runId": "run-1", "status": "accepted"])
-        case "agent.wait":
-            respond(to: frame, ok: true, payload: ["runId": "run-1", "status": "ok"])
         default:
             respond(to: frame, ok: false, error: ["message": "unknown method"])
         }
@@ -191,22 +187,6 @@ final class OpenClawGatewayTests {
         fake.push(event: "exec.approval.resolved", payload: ["id": "appr-1", "decision": "allow-once"])
         #expect(await eventually { self.hub.pending.isEmpty })
         #expect(!fake.requests.contains { $0.method == "exec.approval.resolve" })
-    }
-
-    @Test func voiceRequestRunsOpenClawsAgent() async throws {
-        try await connect()
-        #expect(await eventually { self.gateway.state == .connected })
-        let result = await gateway.ask("tidy my downloads folder")
-        #expect(result == (true, "OpenClaw finished"))
-        let agent = try #require(fake.requests.first { $0.method == "agent" })
-        #expect(agent.params?["message"] == "tidy my downloads folder")
-        #expect(agent.params?["idempotencyKey"]?.string?.isEmpty == false)
-        #expect(fake.requests.first { $0.method == "agent.wait" }?.params?["runId"] == "run-1")
-    }
-
-    @Test func askWhileDisconnectedFailsClearly() async {
-        let result = await gateway.ask("hello")
-        #expect(result == (false, "Not connected to OpenClaw"))
     }
 }
 

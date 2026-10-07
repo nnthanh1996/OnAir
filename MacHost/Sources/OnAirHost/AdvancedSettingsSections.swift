@@ -1,117 +1,24 @@
 import AppKit
 import HostCore
-import SwiftUI
 import OnAirKit
+import SwiftUI
 
-/// OnAir's settings, laid out like System Settings: a sidebar of sections, grouped forms.
-struct SettingsView: View {
-    static let windowID = "settings"
+// The Voice, OpenClaw, wake-up key, Permissions and About sections of the Preferences form.
+// Each is a group of `Section`s that lives inside PreferencesView's one grouped Form.
 
-    let host: Host
-    @State private var pane: Pane? = .watches
-
-    enum Pane: String, CaseIterable, Identifiable {
-        case watches, voice, openClaw, notifications, permissions, about
-        var id: Self { self }
-
-        var title: String {
-            switch self {
-            case .watches: "Watches"
-            case .voice: "Voice Requests"
-            case .openClaw: "OpenClaw"
-            case .notifications: "Notifications"
-            case .permissions: "Permissions"
-            case .about: "About"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .watches: "applewatch"
-            case .voice: "waveform"
-            case .openClaw: "terminal"
-            case .notifications: "bell.badge"
-            case .permissions: "hand.raised.fill"
-            case .about: "info.circle"
-            }
-        }
-
-        var tint: Color {
-            switch self {
-            case .watches: .orange
-            case .voice: .purple
-            case .openClaw: .gray
-            case .notifications: .red
-            case .permissions: .blue
-            case .about: .gray
-            }
-        }
-    }
-
-    var body: some View {
-        NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { pane in
-                Label {
-                    Text(pane.title)
-                } icon: {
-                    Image(systemName: pane.symbol)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(pane.tint.gradient, in: .rect(cornerRadius: 5))
-                }
-                .tag(pane)
-            }
-            .navigationSplitViewColumnWidth(200)
-        } detail: {
-            Group {
-                switch pane ?? .watches {
-                case .watches: WatchesPane(host: host)
-                case .voice: VoicePane(settings: host.agentSettings)
-                case .openClaw: OpenClawPane(host: host)
-                case .notifications: NotificationsPane(host: host, settings: host.pushSettings)
-                case .permissions: PermissionsPane(permissions: host.permissions)
-                case .about: AboutPane(host: host)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle((pane ?? .watches).title)
-        }
-        .frame(minWidth: 640, minHeight: 440)
-    }
-}
-
-private struct WatchesPane: View {
-    let host: Host
-
-    var body: some View {
-        Form {
-            Section("Paired watches") {
-                DevicesList(host: host)
-            }
-            Section {
-                HostPairingCard(host: host)
-            } footer: {
-                Text("Scan the code with OnAir on your iPhone, then approve the watch here on the Mac.")
-            }
-        }
-    }
-}
-
-private struct VoicePane: View {
+struct VoiceSection: View {
     @Bindable var settings: AgentSettings
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 Picker("Model", selection: $settings.kind) {
                     Text("Apple Intelligence (on this Mac)").tag(AgentSettings.Kind.appleIntelligence)
                     Text("Local model server").tag(AgentSettings.Kind.local)
-                    Text("OpenClaw agent").tag(AgentSettings.Kind.openClaw)
                 }
                 .pickerStyle(.radioGroup)
             } footer: {
-                Text("Turns what you say on the watch into a plan. Nothing runs until you approve it on the watch.")
+                Text("Turns what you ask Siri into one action. Siri asks before anything runs on your Mac; risky ones wait for a tap on the watch or in OnAir.")
             }
             if settings.kind == .local {
                 Section("Local model server") {
@@ -130,7 +37,7 @@ private struct VoicePane: View {
 
     private var problem: String? {
         do {
-            _ = try settings.brain()
+            _ = try settings.backend()
             return nil
         } catch {
             return error.localizedDescription
@@ -138,13 +45,13 @@ private struct VoicePane: View {
     }
 }
 
-private struct OpenClawPane: View {
+struct OpenClawSection: View {
     let host: Host
     @State private var tokenDraft = ""
 
     var body: some View {
         @Bindable var settings = host.openClawSettings
-        Form {
+        Group {
             Section {
                 Toggle("Send OpenClaw approvals to the watch", isOn: $settings.enabled)
                     .onChange(of: settings.enabled) { host.applyOpenClawSettings() }
@@ -196,13 +103,13 @@ private struct OpenClawPane: View {
     }
 }
 
-private struct NotificationsPane: View {
+struct WakeUpKeySection: View {
     let host: Host
     @Bindable var settings: PushSettings
     @State private var importError: String?
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 LabeledContent("Questions while OnAir is open") {
                     Text("Always on").foregroundStyle(.secondary)
@@ -251,11 +158,11 @@ private struct NotificationsPane: View {
     }
 }
 
-private struct AboutPane: View {
+struct AboutSection: View {
     let host: Host
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 HStack(spacing: 14) {
                     AppIconView(size: 64)
@@ -279,12 +186,12 @@ private struct AboutPane: View {
     }
 }
 
-private struct PermissionsPane: View {
+struct PermissionsSection: View {
     let permissions: Permissions
     @State private var busy = false
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 LabeledContent("Remembered after updates") {
                     Label(signing.text, systemImage: "circle.fill")
@@ -381,7 +288,7 @@ private struct PermissionsPane: View {
 }
 
 /// A colored dot followed by the label's title.
-private struct StatusDotLabelStyle: LabelStyle {
+struct StatusDotLabelStyle: LabelStyle {
     let color: Color
 
     func makeBody(configuration: Configuration) -> some View {

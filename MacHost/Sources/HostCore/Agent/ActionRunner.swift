@@ -51,6 +51,9 @@ public struct ActionRunner {
             }
             let result = try await Self.shortcuts(["run", name])
             guard result.status == 0 else { throw RunError.failed("shortcut exited with \(result.status)") }
+        default:
+            // Questions, controls and answers are handled by VoiceDesk; they never reach the runner.
+            throw RunError.failed("Not a Mac action")
         }
     }
 

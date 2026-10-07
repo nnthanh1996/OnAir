@@ -32,6 +32,8 @@ public final class SessionRouter {
 
     /// Paired devices with an authenticated session right now, and the link each uses.
     public private(set) var connected: [String: LinkKind] = [:]
+    /// When each device last connected, changed link or dropped, since OnAir started.
+    public private(set) var lastSeen: [String: Date] = [:]
 
     @ObservationIgnored private let identity: Identity
     @ObservationIgnored private let hub: PromptHub
@@ -42,8 +44,13 @@ public final class SessionRouter {
     @ObservationIgnored private var replay = ReplayGuard()
     @ObservationIgnored private var events: Task<Void, Never>?
     @ObservationIgnored private var activityEvents: Task<Void, Never>?
-    /// Handles a device's request (`ask`, dictated to Siri on the watch); nil means requests are unavailable.
-    @ObservationIgnored public var askHandler: (@MainActor (String) async -> (ok: Bool, message: String))?
+    /// Plans and runs spoken requests from watches and iPhones; nil means voice is unavailable.
+    @ObservationIgnored public var voiceDesk: VoiceDesk?
+
+    /// Returns the current `.feed` snapshot for a phone's `sync`; nil means no feed yet.
+    @ObservationIgnored public var feedProvider: (@MainActor () -> Message)?
+    /// A phone rated a feed item.
+    @ObservationIgnored public var onFeedback: (@MainActor (_ itemId: String, _ signal: FeedSignal) -> Void)?
 
     public init(
         identity: Identity, hub: PromptHub, activity: AgentActivity = AgentActivity(),
@@ -63,15 +70,15 @@ public final class SessionRouter {
         activityEvents = Task { [weak self] in
             for await working in activityStream {
                 guard let self else { return }
-                broadcast(.activity(working: working, app: activity.app))
+                broadcast(.activity(working: working, app: activity.app), to: .watch)
             }
         }
         let stream = hub.events()
         events = Task { [weak self] in
             for await event in stream {
                 switch event {
-                case .posted(let prompt): self?.broadcast(.prompt(prompt))
-                case .closed(let id, let reason): self?.broadcast(.promptClosed(id: id, reason: reason))
+                case .posted(let prompt): self?.broadcast(.prompt(prompt), to: .watch)
+                case .closed(let id, let reason): self?.broadcast(.promptClosed(id: id, reason: reason), to: .watch)
                 }
             }
         }
@@ -100,7 +107,10 @@ public final class SessionRouter {
         for session in sessions.values where session.isOpen {
             if let keyId = session.deviceKeyId { now[keyId] = session.channel.kind }
         }
-        if now != connected { connected = now }
+        if now != connected {
+            lastSeen = ConnectionSummary.updatedLastSeen(lastSeen, before: connected, after: now, now: .now)
+            connected = now
+        }
     }
 
     /// Whether the device has an authenticated session right now (so it sees prompts live).
@@ -153,9 +163,14 @@ public final class SessionRouter {
 
         switch envelope.message {
         case .sync:
+            if registry.role(for: frame.keyId) == .phone {
+                if let feed = feedProvider?() { send(feed, to: session) }
+                return
+            }
             for prompt in hub.pending { send(.prompt(prompt), to: session) }
             send(.activity(working: activity.isWorking, app: activity.app), to: session)
         case .choose(let promptId, let optionId):
+            guard requireRole(.watch, session) else { return }
             do {
                 let option = try hub.answer(promptId: promptId, optionId: optionId)
                 send(.result(ok: true, message: option.label), to: session)
@@ -164,22 +179,44 @@ public final class SessionRouter {
             }
         case .unpair:
             try? revoke(frame.keyId)
+        case .feedback(let itemId, let signal):
+            guard requireRole(.phone, session) else { return }
+            onFeedback?(itemId, signal)
+        case .watchCodeRequest:
+            guard requireRole(.phone, session) else { return }
+            let info = pairing.begin()
+            send(.watchCode(token: info.token, expiresAt: info.expiresAt), to: session)
         case .pushToken(let token):
+            guard requireRole(.watch, session) else { return }
             // APNs tokens are 32 bytes today; allow headroom but refuse junk.
             guard (8...256).contains(token.count) else {
                 return send(.error(code: "pushToken", message: "Invalid push token"), to: session)
             }
             try? registry.setPushToken(token, for: frame.keyId)
         case .ask(let askId, let text):
-            guard askHandler != nil else {
+            guard let caller = voiceCaller(frame.keyId, session) else { return }
+            guard let voiceDesk else {
                 return send(.error(code: "unsupported", message: "Voice requests are not set up on this Mac"), to: session)
             }
-            guard (1...500).contains(text.trimmingCharacters(in: .whitespacesAndNewlines).count) else {
+            let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (1...500).contains(request.count) else {
                 return send(.error(code: "ask", message: "Say a request of up to 500 characters"), to: session)
             }
             send(.thinking(askId: askId), to: session)
-            // Can take a while (model, then waiting for approval); keep handling this session's frames meanwhile.
-            Task { await answerRequest(text, on: session) }
+            // The model can take a while; keep handling this session's frames meanwhile.
+            Task { answer(askId, with: await voiceDesk.ask(request, id: askId, from: caller), on: session) }
+        case .confirm(let askId, let approve):
+            // Bound to the device (VoiceDesk checks the caller), not to this connection: a link
+            // replaced while Siri asked "Approve?" still delivers the answer.
+            guard let caller = voiceCaller(frame.keyId, session) else { return }
+            // Unknown or expired gets a reply the device matches by askId, so it never assumes approval.
+            let unknown = VoiceReply(speech: VoiceLines.expired)
+            guard let voiceDesk else { return answer(askId, with: unknown, on: session) }
+            Task {
+                let reply = await voiceDesk.confirm(askId: askId, approve: approve, from: caller,
+                                                    within: VoiceTurn.Budgets.relayed.final)
+                answer(askId, with: reply ?? unknown, on: session)
+            }
         default:
             send(.error(code: "unexpected", message: "Unexpected message"), to: session)
         }
@@ -187,30 +224,39 @@ public final class SessionRouter {
 
     // MARK: Internals
 
-    /// Runs a request and reports the outcome to the asking device.
-    private func answerRequest(_ text: String, on session: Session) async {
-        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let askHandler, (1...500).contains(request.count) else {
-            if session.isOpen { send(.error(code: "ask", message: "Say a request of up to 500 characters"), to: session) }
-            return
+    /// Who is speaking, by the device's role; a key with no role was revoked.
+    private func voiceCaller(_ keyId: String, _ session: Session) -> VoiceCaller? {
+        switch registry.role(for: keyId) {
+        case .watch: return .watch(keyId: keyId)
+        case .phone: return .phone(keyId: keyId)
+        case nil:
+            send(.error(code: "wrong_role", message: "Not allowed for this device"), to: session)
+            return nil
         }
-        let outcome = await askHandler(request)
-        if session.isOpen { send(.result(ok: outcome.ok, message: outcome.message), to: session) }
+    }
+
+    /// Sends a voice reply to the session that asked (or confirmed).
+    private func answer(_ askId: UUID, with reply: VoiceReply, on session: Session) {
+        if session.isOpen { send(.answer(askId: askId, reply: reply), to: session) }
     }
 
     private func register(_ envelope: Envelope, key: P256.Signing.PublicKey, session: Session) async {
-        guard case .register(_, let rawName, let token, let apnsToken) = envelope.message else { return }
+        guard case .register(_, let rawName, let token, let apnsToken, let role) = envelope.message else { return }
+        // Checked before the token so a second device doesn't burn the first one's pairing window.
+        guard pairing.awaitingApproval == nil else {
+            return close(session, code: "pairing_busy", message: "Another device is waiting for approval")
+        }
         guard pairing.consume(token) else { return close(session, code: "pairing", message: "Pairing code invalid or expired") }
         let name = String(rawName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
 
         session.registering = true
-        let approved = await pairing.requestApproval(deviceName: name.isEmpty ? "Unnamed device" : name)
+        let approved = await pairing.requestApproval(deviceName: name.isEmpty ? "Unnamed device" : name, role: role ?? .watch)
         session.registering = false
         guard approved, session.isOpen else {
             return close(session, code: "denied", message: "Pairing was not approved on the Mac")
         }
         do {
-            try registry.add(publicKey: key, name: name, apnsToken: apnsToken)
+            try registry.add(publicKey: key, name: name, apnsToken: apnsToken, role: role ?? .watch)
         } catch {
             return close(session, code: "storage", message: "Could not save the device")
         }
@@ -219,13 +265,25 @@ public final class SessionRouter {
         send(.registered, to: session)
     }
 
-    private func broadcast(_ message: Message) {
+    /// Sends a feed message to every connected phone (never to watches).
+    public func publishFeed(_ message: Message) { broadcast(message, to: .phone) }
+
+    private func requireRole(_ role: DeviceRole, _ session: Session) -> Bool {
+        guard let keyId = session.deviceKeyId, registry.role(for: keyId) == role else {
+            send(.error(code: "wrong_role", message: "Not allowed for this device"), to: session)
+            return false
+        }
+        return true
+    }
+
+    private func broadcast(_ message: Message, to role: DeviceRole) {
         for session in sessions.values {
             guard let keyId = session.deviceKeyId else { continue }
-            guard registry.key(for: keyId) != nil else {
+            guard let deviceRole = registry.role(for: keyId) else {
                 session.channel.close() // revoked since it connected
                 continue
             }
+            guard deviceRole == role else { continue }
             send(message, to: session)
         }
     }

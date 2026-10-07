@@ -5,7 +5,7 @@ import SwiftUI
 import OnAirKit
 
 /// The menu-bar panel: which watches are connected, pairing, and questions waiting for an
-/// answer. Everything to configure lives in the Settings window.
+/// answer. Everything else lives in the main window.
 struct MenuPanel: View {
     let host: Host
     @Environment(\.openWindow) private var openWindow
@@ -49,7 +49,7 @@ struct MenuPanel: View {
 
             Divider()
             HStack {
-                Button("Settings…", systemImage: "gearshape") { openSettings() }
+                Button("Open OnAir", systemImage: "macwindow") { openMainWindow() }
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
             }
@@ -87,8 +87,8 @@ struct MenuPanel: View {
         }
     }
 
-    private func openSettings() {
-        openWindow(id: SettingsView.windowID)
+    private func openMainWindow() {
+        openWindow(id: MainWindow.windowID)
         NSApplication.shared.activate()
     }
 }
@@ -117,32 +117,34 @@ struct SectionTitle: View {
     }
 }
 
-/// Paired watches with a live connection dot. `compact` omits the Remove buttons (menu panel).
+/// Paired devices with a live connection dot. `compact` omits the role, last seen and Remove
+/// buttons (menu panel).
 struct DevicesList: View {
     let host: Host
     var compact = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if compact { SectionTitle("Watches") }
+            if compact { SectionTitle("Devices") }
             if host.registry.devices.isEmpty {
-                Text("No watch paired yet. Click Pair a device… and scan the code with OnAir on your iPhone.")
+                Text("No device paired yet. Click Pair a device… and scan the code with OnAir on your iPhone.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(host.registry.devices) { device in
                 let link = host.router?.connected[device.keyId]
+                let isPhone = device.role == .phone
                 HStack(spacing: 10) {
-                    Image(systemName: "applewatch")
+                    Image(systemName: isPhone ? "iphone" : "applewatch")
                         .font(.title3)
                         .foregroundStyle(link == nil ? .secondary : Color.orange)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(device.name.isEmpty ? "Unnamed watch" : device.name)
+                        Text(device.name.isEmpty ? (isPhone ? "Unnamed iPhone" : "Unnamed watch") : device.name)
                         HStack(spacing: 5) {
                             Circle().fill(link == nil ? Color.gray : Color.green).frame(width: 7, height: 7)
-                            Text(link.map { "Connected · \($0.rawValue)" } ?? "Not connected")
+                            detail(device, link: link)
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -150,11 +152,24 @@ struct DevicesList: View {
                     Spacer()
                     if !compact {
                         Button("Remove", role: .destructive) { host.revoke(device) }
+                            .buttonStyle(.glass)
                     }
                 }
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+
+    /// One line of text, so the dots sit evenly and a narrow card wraps it as a sentence.
+    private func detail(_ device: Device, link: LinkKind?) -> Text {
+        let state = Text(link.map { "Connected · \($0.rawValue)" } ?? "Not connected")
+        guard !compact else { return state }
+        let kind = device.role == .phone ? "iPhone" : "Watch"
+        guard link == nil else { return Text("\(kind) · \(state)") }
+        if let date = host.router?.lastSeen[device.keyId] {
+            return Text("\(kind) · \(state) · last seen \(date, style: .relative) ago")
+        }
+        return Text("\(kind) · \(state) · not seen since OnAir started")
     }
 }
 
@@ -195,7 +210,7 @@ struct HostPairingCard: View {
         } label: {
             Label("Pair a device…", systemImage: "plus.circle.fill").frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.glassProminent)
         .tint(.orange)
         .controlSize(.large)
     }
@@ -235,7 +250,7 @@ struct PairingCard: View {
             .padding(12)
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
         } else if pairing.awaitingApproval != nil {
-            Label("A watch is waiting for your approval", systemImage: "hand.raised.fill")
+            Label(pairing.awaitingRole == .phone ? "An iPhone is waiting for your approval" : "A watch is waiting for your approval", systemImage: "hand.raised.fill")
                 .font(.callout)
                 .foregroundStyle(.orange)
         } else {
