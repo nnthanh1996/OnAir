@@ -8,6 +8,7 @@ enum VoiceSpeech {
     static let nothingImportant = "Nothing important in your feed."
     static let notInFeed = "I couldn't find that in your feed."
     static let oneThing = "Ask one thing at a time."
+    static let answerOnWatch = "Answer that on your watch."
 
     static func risky(onMac: Bool) -> String {
         onMac ? "That one's risky. Approve it in OnAir." : "That one's risky. Approve it on your watch."

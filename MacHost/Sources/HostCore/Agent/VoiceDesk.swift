@@ -176,6 +176,8 @@ public final class VoiceDesk {
     }
 
     private func startAnswer(_ words: String, id: UUID, from caller: VoiceCaller) -> VoiceReply {
+        // Questions are answered on the watch or the Mac, never the iPhone (same rule as `.choose`).
+        if case .phone = caller { return VoiceReply(speech: VoiceSpeech.answerOnWatch) }
         // Skip the desk's own approval cards: only the asker may answer those.
         guard let prompt = hub.pending.first(where: { $0.source != "agent" }) else { return VoiceReply(speech: VoiceSpeech.nothingWaiting) }
         guard prompt.risk != .high else { return approveOnWatch(prompt.id, caller) }

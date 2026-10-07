@@ -209,6 +209,14 @@ final class VoiceDeskTests {
         #expect(hub.pending.count == 1)
     }
 
+    @Test func iPhoneCannotAnswerQuestions() async {
+        _ = await waiting(["Allow", "Deny"])
+        let desk = desk(plan(.answerPrompt, "allow")), id = UUID()
+        #expect(await desk.ask("allow it", id: id, from: .phone(keyId: "p")) == VoiceReply(speech: "Answer that on your watch."))
+        #expect(await desk.confirm(askId: id, approve: true, from: .phone(keyId: "p")) == nil)
+        #expect(hub.pending.count == 1)
+    }
+
     // MARK: Planner problems
 
     @Test func plannerProblemsAreSpokenPlainly() async {
@@ -223,7 +231,7 @@ final class VoiceDeskTests {
     @Test func answersSkipTheDesksOwnApprovalCards() async {
         _ = await desk().ask("open notes", id: UUID(), from: .watch(keyId: "w"))
         #expect(hub.pending.count == 1)
-        #expect(await desk(plan(.answerPrompt, "approve")).ask("approve it", id: UUID(), from: .phone(keyId: "p")).speech == "Nothing is waiting.")
+        #expect(await desk(plan(.answerPrompt, "approve")).ask("approve it", id: UUID(), from: .local).speech == "Nothing is waiting.")
         #expect(hub.pending.count == 1)
     }
 

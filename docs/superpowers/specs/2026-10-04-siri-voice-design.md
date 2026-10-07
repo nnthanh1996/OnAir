@@ -100,7 +100,7 @@ public enum DeviceDirective: Codable, Sendable, Equatable {
 **Router rules (`SessionRouter`):**
 - `.ask`: watch or phone role, 1…500 characters, sends `.thinking` and passes the request to `VoiceDesk.ask(text, from: session)`.
 - `.confirm`: watch or phone role, and the `askId` must belong to this device (`VoiceDesk` checks the caller's key, not the connection, so a link replaced during "Approve?" still counts). An unknown, expired or other device's `askId` gets `.answer(askId, "That request expired.")`, which the device can match, so it never assumes approval.
-- `.choose`: still watch only. The phone never sees prompt IDs.
+- `.choose`: still watch only. The phone never sees prompt IDs, and `VoiceDesk` answers a phone's voice answer with "Answer that on your watch." without touching the question.
 
 **When no intent is waiting** (the in-app ask path, or an answer that arrives late):
 - The watch shows `speech` as today's banner. A confirm reply is skipped, because its question is already on screen as a Prompt.
