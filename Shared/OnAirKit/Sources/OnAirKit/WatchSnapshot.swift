@@ -54,9 +54,6 @@ public struct WatchSnapshot: Codable, Sendable, Equatable {
         self.updatedAt = updatedAt
     }
 
-    /// Application-context key.
-    public static let contextKey = "snapshot"
-
     public func encoded() throws -> Data { try Coding.encoder.encode(self) }
     public static func decode(_ data: Data) throws -> WatchSnapshot { try Coding.decoder.decode(Self.self, from: data) }
 }
