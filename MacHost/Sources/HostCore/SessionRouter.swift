@@ -14,7 +14,7 @@ public protocol FrameChannel: AnyObject, Sendable {
 }
 
 /// Everything about device sessions that doesn't depend on the transport: authentication,
-/// pairing, dispatching watch messages to the PromptHub, and pushing prompts to devices.
+/// pairing, dispatching device messages (checked against `RolePolicy`) to the PromptHub, and pushing prompts to devices.
 /// Wi‑Fi and Bluetooth feed it Frames through `FrameChannel`s.
 ///
 /// Every session must authenticate with its first frame: either a `register` signed by the

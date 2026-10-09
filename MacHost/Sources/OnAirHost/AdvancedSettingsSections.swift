@@ -3,7 +3,8 @@ import HostCore
 import OnAirKit
 import SwiftUI
 
-// The Voice, OpenClaw, wake-up key, Permissions and About sections of the Preferences form.
+// The Voice, OpenClaw, wake-up key, Permissions and About sections of the Preferences form
+// (the advanced half of it).
 // Each is a group of `Section`s that lives inside PreferencesView's one grouped Form.
 
 struct VoiceSection: View {
