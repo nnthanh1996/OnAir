@@ -76,6 +76,16 @@ public final class FlowStore {
         try persist(next)
     }
 
+    /// Numbers the flows `0…n-1` in the order given: the first runs first. Unknown ids are skipped,
+    /// other flows and every status stay as they are. One write.
+    public func setPriorities(_ ids: [UUID]) throws {
+        var next = flows
+        for (priority, id) in ids.enumerated() {
+            if let i = next.firstIndex(where: { $0.id == id }) { next[i].priority = priority }
+        }
+        try persist(next)
+    }
+
     private func persist(_ next: [Flow]) throws {
         guard !saveBlocked else { throw CocoaError(.fileWriteNoPermission) }
         let encoder = JSONEncoder()
