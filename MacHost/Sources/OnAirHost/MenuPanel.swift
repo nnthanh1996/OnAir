@@ -15,7 +15,7 @@ struct MenuPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             header
 
-            let problems = host.errors + [answerError, host.bluetooth?.problem, host.pushNotifier?.lastError].compactMap { $0 }
+            let problems = host.problems.merged(with: [answerError, host.bluetooth?.problem, host.pushNotifier?.lastError])
             if !problems.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(problems, id: \.self) { problem in

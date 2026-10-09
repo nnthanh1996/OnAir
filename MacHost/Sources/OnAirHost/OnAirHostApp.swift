@@ -22,7 +22,8 @@ final class Host {
     let activity = AgentActivity()
     let registry = DeviceRegistry()
     private(set) var pairing: Pairing?
-    var errors: [String] = []
+    /// Problems for the menu bar panel, one line per source; fixed ones clear.
+    private(set) var problems = ProblemLog()
     /// Present once the identity loaded; shown in the menu when Bluetooth can't serve.
     private(set) var bluetooth: BLETransport?
     let pushSettings = PushSettings()
@@ -100,7 +101,7 @@ final class Host {
             MainActor.assumeIsolated { self?.feed.stop() }
         }
         Task { [localSocket] in
-            do { try await localSocket.start() } catch { errors.append("Local socket failed: \(error)") }
+            do { try await localSocket.start() } catch { problems.set(.localSocket, "Local socket failed: \(error)") }
         }
         // Paired watches need the Mac's key to connect, so read it now. Otherwise wait until
         // pairing: the first launch never asks for Keychain access.
@@ -139,8 +140,9 @@ final class Host {
             openClawSettings.use(loaded, store: secrets)
             do {
                 openClaw = OpenClawGateway(hub: hub, identity: try await OpenClawIdentity.load(from: secrets))
+                problems.set(.openClawKey, nil)
             } catch {
-                errors.append("Could not create the OpenClaw device key: \(error)")
+                problems.set(.openClawKey, "Could not create the OpenClaw device key: \(error)")
             }
             start(with: identity)
             keychain = .allowed
@@ -191,11 +193,10 @@ final class Host {
                 pairing.port = port // new pairing codes carry the port actually in use
                 wifiPort = port
                 UserDefaults.standard.set(Int(port), forKey: Self.wifiPortKey)
-                if port != preferredPort {
-                    errors.append("Port \(preferredPort) is in use by another app, so OnAir is using port \(port). Pair your watch again.")
-                }
+                problems.set(.wifi, port == preferredPort ? nil
+                    : "Port \(preferredPort) is in use by another app, so OnAir is using port \(port). Pair your watch again.")
             } catch {
-                errors.append("Wi‑Fi listener failed: \(error)")
+                problems.set(.wifi, "Wi‑Fi listener failed: \(error)")
             }
         }
     }
@@ -203,10 +204,14 @@ final class Host {
     /// Connects to (or disconnects from) OpenClaw per the current settings.
     func applyOpenClawSettings() {
         guard let openClaw else { return }
-        guard openClawSettings.enabled else { return openClaw.stop() }
-        guard let url = openClawSettings.url() else {
-            return errors.append("OpenClaw gateway URL must be ws://127.0.0.1:<port> (a gateway on this Mac)")
+        guard openClawSettings.enabled else {
+            problems.set(.openClawURL, nil)
+            return openClaw.stop()
         }
+        guard let url = openClawSettings.url() else {
+            return problems.set(.openClawURL, "OpenClaw gateway URL must be ws://127.0.0.1:<port> (a gateway on this Mac)")
+        }
+        problems.set(.openClawURL, nil)
         openClaw.start(url: url, token: openClawSettings.token())
     }
 
@@ -214,7 +219,12 @@ final class Host {
     static let learnerFile = URL.applicationSupportDirectory.appending(path: "OnAir/feedback.json")
 
     func revoke(_ device: Device) {
-        do { try router?.revoke(device.keyId) } catch { errors.append("Could not remove \(device.name): \(error)") }
+        do {
+            try router?.revoke(device.keyId)
+            problems.set(.revoke, nil)
+        } catch {
+            problems.set(.revoke, "Could not remove \(device.name): \(error)")
+        }
     }
 }
 
