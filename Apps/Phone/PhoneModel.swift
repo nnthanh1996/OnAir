@@ -93,11 +93,9 @@ final class PhoneModel {
     /// approval on the Mac). The watch hand-off is skipped when there's no watch app to reach or
     /// the watch is already paired with this Mac.
     func pair(with url: URL) async {
-        guard let info = PairingInfo(url: url) else {
-            return linkProblem = "That isn't a OnAir pairing code. Use the QR code from Pair a device… on your Mac."
-        }
+        guard let info = PairingInfo(url: url) else { return linkProblem = PairingInfo.notACodeMessage }
         linkProblem = nil
-        let fingerprint = (try? info.macKey().keyId.prefix(8)).map(String.init)
+        let fingerprint = info.fingerprint
         let watchHasThisMac = fingerprint != nil && bridge.pairedWatch?.mac?.fingerprint == fingerprint
         // Set before pairing: a successful pairing reconnects at once, and that connection
         // asks for the watch's code.
@@ -108,10 +106,7 @@ final class PhoneModel {
 
     /// `link` as text (scanned or pasted).
     func pair(withLink link: String) async {
-        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: link) else {
-            return linkProblem = "That isn't a OnAir pairing code. Use the QR code from Pair a device… on your Mac."
-        }
+        guard let url = PairingInfo.url(fromLink: link) else { return linkProblem = PairingInfo.notACodeMessage }
         await pair(with: url)
     }
 

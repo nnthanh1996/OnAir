@@ -64,10 +64,7 @@ final class WatchModel {
     /// This watch's state for the iPhone app.
     var snapshot: WatchSnapshot {
         let pairedMac = mac.map { mac in
-            WatchSnapshot.PairedMac(
-                name: mac.hosts.first.map { $0.hasSuffix(".local") ? String($0.dropLast(6)) : $0 } ?? "Mac",
-                fingerprint: (try? mac.key().keyId.prefix(8)).map(String.init) ?? "?"
-            )
+            WatchSnapshot.PairedMac(name: mac.displayName, fingerprint: mac.fingerprint ?? "?")
         }
         let connection: WatchSnapshot.Connection = switch status {
         case .unpaired: .unpaired

@@ -91,7 +91,7 @@ public final class MacSession {
     /// The Mac then asks its user to approve, so this can take up to a minute.
     public func pair(with url: URL, apnsToken: Data?) async {
         guard let info = PairingInfo(url: url) else { return notice = "Invalid pairing link" }
-        guard info.expiresAt > .now else { return notice = "Pairing code expired. Start again on the Mac." }
+        guard !info.isExpired() else { return notice = "Pairing code expired. Start again on the Mac." }
         disconnect()
         status = .pairing
         notice = "Approve this device on your Mac"
@@ -265,7 +265,7 @@ public final class MacSession {
     /// too, so it stops listing and trusting this device: right away when connected, otherwise
     /// as soon as it can be reached. A request for a Mac this device has since replaced is ignored.
     public func unpair(fingerprint: String) async {
-        guard let mac, (try? mac.key().keyId.prefix(8)).map(String.init) == fingerprint else { return }
+        guard let mac, mac.fingerprint == fingerprint else { return }
         var told = false
         if case .connected = status { told = (try? await send(.unpair)) != nil }
         disconnect()

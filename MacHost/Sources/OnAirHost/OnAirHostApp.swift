@@ -168,7 +168,7 @@ final class Host {
         let bluetooth = BLETransport(router: router, identity: identity)
         self.pairing = pairing
         self.router = router
-        macFingerprint = String(identity.publicKey.keyId.prefix(8))
+        macFingerprint = identity.publicKey.fingerprint
         pairRequests = PairRequestPresenter(pairing: pairing)
         self.wifi = wifi
         self.bluetooth = bluetooth

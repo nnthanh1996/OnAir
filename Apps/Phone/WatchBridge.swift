@@ -69,10 +69,8 @@ final class WatchBridge: NSObject {
     /// Validates `link` and sends it to the watch.
     func send(_ link: String) {
         let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: link), let info = PairingInfo(url: url) else {
-            return status = .failed("That isn't a OnAir pairing code. Use the QR code from Pair a device… on your Mac.")
-        }
-        guard info.expiresAt > .now else {
+        guard let info = PairingInfo(link: link) else { return status = .failed(PairingInfo.notACodeMessage) }
+        guard !info.isExpired() else {
             return status = .failed("This pairing code has expired. Click Pair a device… on your Mac again.")
         }
         let session = WCSession.default
