@@ -2,7 +2,6 @@ import AppIntents
 import AppKit
 import CoreImage.CIFilterBuiltins
 import HostCore
-import Security
 import SwiftUI
 import OnAirKit
 
@@ -59,7 +58,12 @@ final class Host {
     private(set) var wifiPort: UInt16?
     /// Short fingerprint of this Mac's key, as watches and the iPhone app show it.
     private(set) var macFingerprint: String?
-    private(set) var keychain = KeychainAccess.notNeeded
+    /// Reads the Mac's secrets once, then starts serving devices.
+    @ObservationIgnored private(set) lazy var keychainGate = KeychainGate { [weak self] in
+        try await self?.loadSecretsAndStart()
+    }
+    /// Where the Keychain read stands (observed through the gate).
+    var keychain: KeychainAccess { keychainGate.access }
     /// Keychain and privacy permissions, for the Preferences › Permissions section.
     @ObservationIgnored private(set) lazy var permissions = Permissions(
         keychain: { [weak self] in self?.keychain ?? .notNeeded },
@@ -67,7 +71,6 @@ final class Host {
         anyDeviceConnected: { [weak self] in !(self?.router?.connected.isEmpty ?? true) }
     )
     @ObservationIgnored private let secrets = SecretStore()
-    @ObservationIgnored private var unlocking: Task<Bool, Never>?
     @ObservationIgnored private let localSocket: LocalSocketServer
     @ObservationIgnored private var pairRequests: PairRequestPresenter?
     @ObservationIgnored private var wifi: WiFiTransport?
@@ -104,12 +107,7 @@ final class Host {
     /// watches. Concurrent calls share one attempt; after a failure, calling again retries.
     @discardableResult
     func unlock() async -> Bool {
-        if let unlocking { return await unlocking.value }
-        let attempt = Task { await loadSecretsAndStart() }
-        unlocking = attempt
-        let ok = await attempt.value
-        if !ok { unlocking = nil }
-        return ok
+        await keychainGate.unlock()
     }
 
     /// Unlocks if needed, then opens a pairing window.
@@ -121,28 +119,19 @@ final class Host {
         pairing?.begin()
     }
 
-    private func loadSecretsAndStart() async -> Bool {
-        keychain = .waiting
+    /// The gate's `load`: reads the secrets, then starts serving with the Mac's key.
+    private func loadSecretsAndStart() async throws {
+        let loaded = try await secrets.load()
+        let identity = try await Identity.load(from: secrets)
+        pushSettings.use(loaded, store: secrets)
+        openClawSettings.use(loaded, store: secrets)
         do {
-            let loaded = try await secrets.load()
-            let identity = try await Identity.load(from: secrets)
-            pushSettings.use(loaded, store: secrets)
-            openClawSettings.use(loaded, store: secrets)
-            do {
-                openClaw = OpenClawGateway(hub: hub, identity: try await OpenClawIdentity.load(from: secrets))
-                problems.set(.openClawKey, nil)
-            } catch {
-                problems.set(.openClawKey, "Could not create the OpenClaw device key: \(error)")
-            }
-            start(with: identity)
-            keychain = .allowed
-            return true
-        } catch IdentityError.keychain(let status) where status == errSecAuthFailed || status == errSecUserCanceled {
-            keychain = .failed("Keychain access was denied. OnAir needs it to keep this Mac's key.")
+            openClaw = OpenClawGateway(hub: hub, identity: try await OpenClawIdentity.load(from: secrets))
+            problems.set(.openClawKey, nil)
         } catch {
-            keychain = .failed("Couldn't read the Keychain: \(error)")
+            problems.set(.openClawKey, "Could not create the OpenClaw device key: \(error)")
         }
-        return false
+        start(with: identity)
     }
 
     /// Starts pairing, device sessions, push and the Wi‑Fi/Bluetooth listeners with the Mac's key.
