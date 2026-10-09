@@ -71,3 +71,27 @@ struct MainWindowRulesTests {
         #expect(WindowPolicyRules.afterClose(keepInMenuBar: false) == .terminate)
     }
 }
+
+struct MainWindowLifecycleTests {
+    private func run(_ events: [MainWindowLifecycle.Event]) -> [Bool] {
+        var lifecycle = MainWindowLifecycle()
+        return events.map { lifecycle.handle($0) }
+    }
+
+    @Test func startsClosed() {
+        #expect(!MainWindowLifecycle().isOpen)
+    }
+
+    @Test func repeatedShowsCountOnce() {
+        #expect(run([.shown, .shown, .shown]) == [true, false, false])
+    }
+
+    @Test func closeBeforeAnyShowIsIgnored() {
+        #expect(run([.closed, .shown]) == [false, true])
+    }
+
+    @Test func everyOpenCloseCycleFiresOnceEach() {
+        #expect(run([.shown, .shown, .closed, .closed, .shown, .closed])
+            == [true, false, true, false, true, true])
+    }
+}

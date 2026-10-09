@@ -10,10 +10,12 @@ final class MainWindowState {
 }
 
 /// Flips the Dock icon with the main window: a regular app while it's open, back to the menu
-/// bar (or quit, when OnAir doesn't stay in the menu bar) once it closes.
+/// bar (or quit, when OnAir doesn't stay in the menu bar) once it closes. Driven by the
+/// window's own notifications (see `WindowVisibility`), once per open/close.
 @MainActor
 final class WindowPolicy {
     private let settings: FeedSettings
+    private var lifecycle = MainWindowLifecycle()
 
     init(settings: FeedSettings) {
         self.settings = settings
@@ -26,12 +28,14 @@ final class WindowPolicy {
         }
     }
 
-    func windowDidAppear() {
+    func windowShown() {
+        guard lifecycle.handle(.shown) else { return }
         NSApplication.shared.setActivationPolicy(WindowPolicyRules.whileWindowOpen == .regular ? .regular : .accessory)
         NSApplication.shared.activate()
     }
 
-    func windowDidClose() {
+    func windowClosed() {
+        guard lifecycle.handle(.closed) else { return }
         switch WindowPolicyRules.afterClose(keepInMenuBar: settings.keepInMenuBar) {
         case .accessory: NSApplication.shared.setActivationPolicy(.accessory)
         case .terminate: NSApplication.shared.terminate(nil)
@@ -56,7 +60,8 @@ struct MainWindow: View {
             // Drawn wider than the watch's 208 pt so clouds and sun keep their size on a big window.
             SkyBackdrop(Self.style, sceneWidth: 420)
                 .environment(\.weatherPaused, !windowVisible)
-                .background(WindowVisibility(visible: $windowVisible))
+                .background(WindowVisibility(visible: $windowVisible, shown: policy.windowShown,
+                                             closed: policy.windowClosed))
                 .ignoresSafeArea()
             // Lifts the overcast so the glass reads light and the sun shows between the clouds.
             LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.2)], startPoint: .top, endPoint: .bottom)
@@ -83,8 +88,6 @@ struct MainWindow: View {
         .frame(minWidth: 760, minHeight: 520)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar(removing: .title)
-        .onAppear { policy.windowDidAppear() }
-        .onDisappear { policy.windowDidClose() }
     }
 
     private var sidebar: some View {
@@ -153,23 +156,33 @@ struct MainWindow: View {
     }
 }
 
-/// Whether the window holding it shows on screen at all. A window behind others or on another
-/// Space keeps redrawing its sky (and re-blurring the glass over it) unless something stops it.
+/// Watches the window holding it. `visible` says whether it shows on screen at all: a window
+/// behind others or on another Space keeps redrawing its sky (and re-blurring the glass over it)
+/// unless something stops it. `shown` and `closed` follow the window itself (SwiftUI's
+/// onAppear/onDisappear don't: the view can outlive a close and miss a reopen); they may repeat,
+/// so the receiver dedupes them.
 private struct WindowVisibility: NSViewRepresentable {
     @Binding var visible: Bool
+    let shown: @MainActor @Sendable () -> Void
+    let closed: @MainActor @Sendable () -> Void
 
     func makeNSView(context: Context) -> Tracker {
-        Tracker { visible = $0 }
+        Tracker(report: { visible = $0 }, shown: shown, closed: closed)
     }
 
     func updateNSView(_ view: Tracker, context: Context) {}
 
     final class Tracker: NSView {
         private let report: (Bool) -> Void
-        private var observer: NSObjectProtocol?
+        private let shown: @MainActor @Sendable () -> Void
+        private let closed: @MainActor @Sendable () -> Void
+        private var observers: [NSObjectProtocol] = []
 
-        init(report: @escaping (Bool) -> Void) {
+        init(report: @escaping (Bool) -> Void, shown: @escaping @MainActor @Sendable () -> Void,
+             closed: @escaping @MainActor @Sendable () -> Void) {
             self.report = report
+            self.shown = shown
+            self.closed = closed
             super.init(frame: .zero)
         }
 
@@ -178,21 +191,39 @@ private struct WindowVisibility: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
             guard let window else { return }
-            observer = NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.update() }
-            }
+            let center = NotificationCenter.default
+            observers = [
+                center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window,
+                                   queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.update() }
+                },
+                center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window,
+                                   queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.defer(self?.shown) }
+                },
+                center.addObserver(forName: NSWindow.willCloseNotification, object: window,
+                                   queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.defer(self?.closed) }
+                },
+            ]
             update()
         }
 
         private func update() {
             let visible = window?.occlusionState.contains(.visible) ?? false
+            if visible { self.defer(shown) }
             // Defer: this can run while SwiftUI is mid-update, where state must not change.
             DispatchQueue.main.async { [report] in report(visible) }
+        }
+
+        /// Runs `action` after the current update or notification, never inside it (closing may
+        /// quit the app, which must not happen inside the window's own willClose).
+        private func `defer`(_ action: (@MainActor @Sendable () -> Void)?) {
+            guard let action else { return }
+            DispatchQueue.main.async(execute: action)
         }
     }
 }

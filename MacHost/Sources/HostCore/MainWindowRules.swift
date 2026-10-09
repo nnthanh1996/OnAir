@@ -101,3 +101,27 @@ public enum WindowPolicyRules {
         keepInMenuBar ? .accessory : .terminate
     }
 }
+
+/// Whether the main window is open, from the window's own notifications. Several of them say
+/// "shown" (it moved into a window, became key, became visible), so only the change from closed
+/// to open counts, and closing counts once: the Dock icon flips once per open/close.
+public struct MainWindowLifecycle: Equatable, Sendable {
+    public enum Event: Equatable, Sendable {
+        /// The window is on screen (or about to be).
+        case shown
+        /// The window is closing (`NSWindow.willCloseNotification`), not merely hidden.
+        case closed
+    }
+
+    public private(set) var isOpen = false
+
+    public init() {}
+
+    /// Applies `event`; true when it changed whether the window is open.
+    public mutating func handle(_ event: Event) -> Bool {
+        let open = event == .shown
+        guard open != isOpen else { return false }
+        isOpen = open
+        return true
+    }
+}
