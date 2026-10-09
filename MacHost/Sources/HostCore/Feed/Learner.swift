@@ -98,13 +98,7 @@ public final class Learner {
             if events.count > Self.maxEvents { events.removeFirst(events.count - Self.maxEvents) }
             eventCount = events.count
         } catch {
-            var dest = URL(fileURLWithPath: file.path + ".damaged")
-            var n = 1
-            while fm.fileExists(atPath: dest.path) {
-                n += 1
-                dest = URL(fileURLWithPath: file.path + ".\(n).damaged")
-            }
-            try? fm.moveItem(at: file, to: dest)
+            PrivateFile.quarantine(file, suffix: ".damaged")
             events = []
             eventCount = 0
             lastProblem = "Learning history was damaged; starting over (a copy was kept)."
@@ -112,24 +106,10 @@ public final class Learner {
     }
 
     private func save() {
-        let fm = FileManager.default
-        let dir = file.deletingLastPathComponent()
         do {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true,
-                                   attributes: [.posixPermissions: 0o700])
-            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) // also an older folder
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(events)
-            // Created 0600 from the start, then swapped in atomically: never briefly world-readable.
-            let temp = dir.appending(path: ".\(file.lastPathComponent).\(UUID().uuidString).tmp")
-            guard fm.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            guard rename(temp.path, file.path) == 0 else {
-                try? fm.removeItem(at: temp)
-                throw CocoaError(.fileWriteUnknown)
-            }
+            try PrivateFile.write(try encoder.encode(events), to: file)
         } catch {
             lastProblem = "Couldn't save learning history."
         }

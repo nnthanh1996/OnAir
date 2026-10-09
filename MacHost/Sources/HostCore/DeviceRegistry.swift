@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Observation
 import OnAirKit
+import os
 
 public struct Device: Codable, Sendable, Identifiable, Equatable {
     public var id: String { keyId }
@@ -34,11 +35,22 @@ public struct Device: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
-/// Paired devices, persisted as JSON. Holds only public keys, but is kept owner-only anyway.
+/// Paired devices, persisted as JSON. Holds only public keys, but is kept owner-only anyway
+/// (0700 folder, 0600 file, written temp-then-rename).
+///
+/// A `devices.json` that can't be read or decoded is never overwritten: it is moved aside as
+/// `devices.json.corrupt` (or `.2.corrupt`, ...) and `lastProblem` says so. If it can't even be
+/// moved, saving is refused rather than replacing it.
 @MainActor @Observable
 public final class DeviceRegistry {
     public private(set) var devices: [Device] = []
+    /// Why the saved pairings couldn't be used or saved, for the UI. Nil when all is well.
+    public private(set) var lastProblem: String?
     @ObservationIgnored private let fileURL: URL
+    /// Set when a damaged file couldn't be moved aside: saving would destroy it.
+    @ObservationIgnored private var saveBlocked = false
+    private static let log = Logger(subsystem: "com.alannguyen.onair", category: "devices")
+    static let corruptSuffix = ".corrupt"
 
     public static var defaultURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -47,9 +59,22 @@ public final class DeviceRegistry {
 
     public init(fileURL: URL = DeviceRegistry.defaultURL) {
         self.fileURL = fileURL
-        if let data = try? Data(contentsOf: fileURL),
-           let saved = try? JSONDecoder().decode([Device].self, from: data) {
-            devices = saved
+        load()
+    }
+
+    private func load() {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        do {
+            devices = try JSONDecoder().decode([Device].self, from: Data(contentsOf: fileURL))
+        } catch {
+            if PrivateFile.quarantine(fileURL, suffix: Self.corruptSuffix) {
+                lastProblem = "Saved pairings were damaged; pair your devices again (a copy was kept)."
+                Self.log.error("devices.json was unreadable; moved aside")
+            } else {
+                saveBlocked = true
+                lastProblem = "Saved pairings can't be read; pairing changes won't be saved until the file is fixed."
+                Self.log.error("devices.json was unreadable and couldn't be moved aside; saving disabled")
+            }
         }
     }
 
@@ -84,9 +109,7 @@ public final class DeviceRegistry {
     }
 
     private func save() throws {
-        let dir = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try JSONEncoder().encode(devices).write(to: fileURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path(percentEncoded: false))
+        guard !saveBlocked else { throw CocoaError(.fileWriteNoPermission) }
+        try PrivateFile.write(JSONEncoder().encode(devices), to: fileURL)
     }
 }
