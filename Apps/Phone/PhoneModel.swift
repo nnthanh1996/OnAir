@@ -120,13 +120,9 @@ final class PhoneModel {
     private func handle(_ message: Message) {
         switch message {
         case .feed(let version, let items):
-            if awaitingFirstFeed {
-                awaitingFirstFeed = false
-                // Forget the old counter: the Mac may have restarted and begun again at 0.
-                cache.version = Int.min
-                cache.asOf = .distantPast
-            }
-            cache.apply(version: version, items: items, now: .now)
+            let first = awaitingFirstFeed
+            awaitingFirstFeed = false
+            cache.apply(version: version, items: items, now: .now, firstOfConnection: first)
             log.info("Feed v\(version, privacy: .public): \(items.count, privacy: .public) items")
         case .watchCode(let token, let expiresAt):
             handOff(token: token, expiresAt: expiresAt)
