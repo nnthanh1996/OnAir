@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import OnAirKit
@@ -258,5 +259,12 @@ struct MacSessionTests {
         var b = ReconnectBackoff(max: .milliseconds(100))
         #expect(b.next(accepted: false) == .seconds(1))
         #expect(b.next(accepted: false) == .milliseconds(100))
+    }
+
+    /// The Wi‑Fi keep-alive goes through `any DeviceLink`: it must reach `WiFiLink.ping()`, not
+    /// the protocol's no-op default (an unconnected WiFiLink's ping throws).
+    @Test func keepAlivePingReachesWiFiLink() async {
+        let link: any DeviceLink = WiFiLink(pinnedKey: P256.Signing.PrivateKey().publicKey)
+        await #expect(throws: URLError.self) { try await link.ping() }
     }
 }
