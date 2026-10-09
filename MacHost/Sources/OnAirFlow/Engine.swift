@@ -67,12 +67,12 @@ public struct Engine: Sendable {
         if let state, let node = flow.node(state), catalog[node.kind]?.category == .state {
             let starts = [state] + flow.nodes.filter { $0.kind == KindID.any }.map(\.id)
             for start in starts {
-                walk(flow, from: start, port: "next", event: event, into: &out)
+                if !walk(flow, from: start, port: "next", event: event, into: &out) { return failClosed(out) }
                 if out.matched { break }
             }
         } else if let trigger = flow.nodes.first(where: { catalog[$0.kind]?.category == .trigger }) {
             out.trace.append(TraceStep(node: trigger.id, port: "next"))
-            walk(flow, from: trigger.id, port: "next", event: event, into: &out)
+            if !walk(flow, from: trigger.id, port: "next", event: event, into: &out) { return failClosed(out) }
         }
         return out
     }
@@ -83,18 +83,24 @@ public struct Engine: Sendable {
         guard event.scope == flow.scope, let node = flow.node(state), node.kind == KindID.state,
               let after = node.duration("after"), elapsed >= after
         else { return out }
-        walk(flow, from: state, port: "timeout", event: event, into: &out)
+        if !walk(flow, from: state, port: "timeout", event: event, into: &out) { return failClosed(out) }
         return out
     }
 
-    private func walk(_ flow: Flow, from start: UUID, port startPort: String, event: FlowEvent, into out: inout Outcome) {
+    /// A walk that did not end normally decides nothing: drop actions and state, keep the trace.
+    private func failClosed(_ out: Outcome) -> Outcome {
+        var failed = Outcome()
+        failed.trace = out.trace
+        return failed
+    }
+
+    /// Returns false when the walk ended abnormally (step limit, unknown or dangling node).
+    private func walk(_ flow: Flow, from start: UUID, port startPort: String, event: FlowEvent, into out: inout Outcome) -> Bool {
         var current = start
         var port = startPort
         for _ in 0..<Self.stepLimit {
-            guard let edge = flow.edge(from: current, port: port),
-                  let node = flow.node(edge.to),
-                  let kind = catalog[node.kind]
-            else { return }
+            guard let edge = flow.edge(from: current, port: port) else { return true } // no edge: a normal end
+            guard let node = flow.node(edge.to), let kind = catalog[node.kind] else { return false }
             switch kind.category {
             case .trigger:
                 port = "next"
@@ -109,21 +115,22 @@ public struct Engine: Sendable {
             case .state:
                 out.newState = node.id
                 out.trace.append(TraceStep(node: node.id, port: nil))
-                return
+                return true
             }
             current = node.id
         }
+        return false
     }
 
     private func matches(_ node: Node, _ event: FlowEvent) -> Bool {
         switch node.kind {
         case "cond.app":
-            guard let want = node.string("app")?.lowercased() else { return false }
+            guard let want = node.string("app")?.lowercased(), !want.isEmpty else { return false }
             return [event.app, event.bundleID].contains { $0?.lowercased() == want }
         case "cond.source":
             return event.source == node.choice("source")
         case "cond.sender":
-            guard let want = node.string("sender")?.lowercased(), let sender = event.sender?.lowercased() else { return false }
+            guard let want = node.string("sender")?.lowercased(), !want.isEmpty, let sender = event.sender?.lowercased() else { return false }
             return sender.contains(want)
         case "cond.urgency":
             guard let level = node.choice("atLeast"), let want = Catalog.urgencyLevels.firstIndex(of: level),

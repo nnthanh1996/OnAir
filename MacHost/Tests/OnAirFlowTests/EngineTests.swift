@@ -185,4 +185,49 @@ struct EngineTests {
         b.link(t, to: h)
         #expect(!engine.run(b.flow(scope: .approval), event: approval(risk: "low"), state: nil).matched)
     }
+
+    @Test func anActionCycleFailsClosed() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification")
+        let a1 = b.add("action.pin")
+        let a2 = b.add("action.pin")
+        b.link(t, to: a1); b.link(a1, to: a2); b.link(a2, to: a1)
+        let out = engine.run(b.flow(scope: .feed), event: FlowEvent(scope: .feed, source: "macApp"), state: nil)
+        #expect(!out.matched)
+        #expect(out.actions.isEmpty)
+    }
+
+    @Test func anUnknownKindAfterAnActionFailsClosed() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification")
+        let a = b.add("action.pin")
+        let h = b.add("hologram.beam")
+        b.link(t, to: a); b.link(a, to: h)
+        let out = engine.run(b.flow(scope: .feed), event: FlowEvent(scope: .feed, source: "macApp"), state: nil)
+        #expect(!out.matched)
+        #expect(out.actions.isEmpty)
+    }
+
+    @Test func anActionThenAMissingEdgeKeepsItsActions() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification")
+        let a = b.add("action.pin")
+        b.link(t, to: a)
+        let out = engine.run(b.flow(scope: .feed), event: FlowEvent(scope: .feed, source: "macApp"), state: nil)
+        #expect(out.actions.map(\.kind) == ["action.pin"])
+    }
+
+    @Test func emptySenderAndAppNeverMatch() {
+        func yes(_ kind: String, _ params: [String: Param]) -> Bool {
+            var b = FlowBuilder()
+            let t = b.add("trigger.notification")
+            let c = b.add(kind, params)
+            let a = b.add("action.pin")
+            b.link(t, to: c); b.link(c, "yes", to: a)
+            let e = FlowEvent(scope: .feed, source: "macApp", app: "Mail", bundleID: "com.apple.mail", sender: "Mom")
+            return engine.run(b.flow(scope: .feed), event: e, state: nil).matched
+        }
+        #expect(!yes("cond.sender", ["sender": .string("")]))
+        #expect(!yes("cond.app", ["app": .string("")]))
+    }
 }
