@@ -46,6 +46,29 @@ public enum ConnectionSummary {
         }
     }
 
+    /// The menu bar panel's status line, e.g. "1 watch connected" or "2 iPhones paired, none
+    /// connected". `paired` is every paired device's role; `connected` and `role` as for `chip`.
+    /// Watches, iPhones or a mix are named as such, so a lone iPhone is never called a watch.
+    public static func menuLine(paired: [DeviceRole], connected: [String: LinkKind],
+                                role: (String) -> DeviceRole?) -> String {
+        let online = connected.keys.compactMap(role)
+        switch (paired.count, online.count) {
+        case (0, _): return "No device paired"
+        case (1, 0): return "1 \(noun(paired, plural: false)) paired, not connected"
+        case (let count, 0): return "\(count) \(noun(paired, plural: true)) paired, none connected"
+        case (_, 1): return "1 \(noun(online, plural: false)) connected"
+        case (_, let count): return "\(count) \(noun(online, plural: true)) connected"
+        }
+    }
+
+    private static func noun(_ roles: [DeviceRole], plural: Bool) -> String {
+        switch Set(roles) {
+        case [.watch]: plural ? "watches" : "watch"
+        case [.phone]: plural ? "iPhones" : "iPhone"
+        default: plural ? "devices" : "device"
+        }
+    }
+
     /// When each device was last seen: a device's time moves to `now` whenever it connects,
     /// changes link or drops. Devices that stay as they were keep their time.
     public static func updatedLastSeen(_ lastSeen: [String: Date], before: [String: LinkKind],

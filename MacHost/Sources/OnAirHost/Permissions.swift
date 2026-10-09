@@ -82,19 +82,19 @@ final class Permissions {
 
     @ObservationIgnored private let keychain: () -> KeychainAccess
     @ObservationIgnored private let unlockKeychain: () async -> Void
-    @ObservationIgnored private let anyWatchConnected: () -> Bool
+    @ObservationIgnored private let anyDeviceConnected: () -> Bool
     @ObservationIgnored private let fullDiskAccess: @Sendable () -> Bool
     @ObservationIgnored private let touchNotifications: @Sendable () -> Void
 
     /// `fullDiskAccess` and `touchNotifications` default to the real notification database;
     /// tests pass fakes so they never read it.
     init(keychain: @escaping () -> KeychainAccess, unlockKeychain: @escaping () async -> Void,
-         anyWatchConnected: @escaping () -> Bool,
+         anyDeviceConnected: @escaping () -> Bool,
          fullDiskAccess: @escaping @Sendable () -> Bool = { NotificationReader().hasAccess() },
          touchNotifications: @escaping @Sendable () -> Void = { _ = try? NotificationReader().read(after: .max) }) {
         self.keychain = keychain
         self.unlockKeychain = unlockKeychain
-        self.anyWatchConnected = anyWatchConnected
+        self.anyDeviceConnected = anyDeviceConnected
         self.fullDiskAccess = fullDiskAccess
         self.touchNotifications = touchNotifications
         refresh()
@@ -112,7 +112,7 @@ final class Permissions {
         case .denied, .restricted: .denied
         default: .notAsked
         }
-        statuses[.localNetwork] = anyWatchConnected() ? .allowed : .unknown("Shown once a watch connects")
+        statuses[.localNetwork] = anyDeviceConnected() ? .allowed : .unknown("Shown once a device connects")
         statuses[.music] = Self.musicStatus(ask: false)
         signing = Self.currentSigning()
         // Opening the notification database copies it, so never on the main actor; the row

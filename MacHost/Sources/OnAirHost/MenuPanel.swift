@@ -78,13 +78,9 @@ struct MenuPanel: View {
     }
 
     private var summary: String {
-        let paired = host.registry.devices.count
-        let online = host.router?.connected.count ?? 0
-        switch (paired, online) {
-        case (0, _): return "No watch paired"
-        case (_, 0): return paired == 1 ? "1 watch paired, not connected" : "\(paired) watches paired, none connected"
-        default: return online == 1 ? "1 watch connected" : "\(online) watches connected"
-        }
+        ConnectionSummary.menuLine(paired: host.registry.devices.map(\.role),
+                                   connected: host.router?.connected ?? [:],
+                                   role: host.registry.role(for:))
     }
 
     private func openMainWindow() {

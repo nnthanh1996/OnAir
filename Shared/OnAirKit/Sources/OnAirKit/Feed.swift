@@ -1,6 +1,11 @@
 import Foundation
 
-public enum DeviceRole: String, Codable, Sendable { case watch, phone }
+public enum DeviceRole: String, Codable, Sendable {
+    case watch, phone
+
+    /// The role of a device that doesn't say: devices that predate roles are watches.
+    public static let legacyDefault: DeviceRole = .watch
+}
 
 public enum Bucket: String, Codable, Sendable, CaseIterable, Comparable {
     case urgent, high, normal, low

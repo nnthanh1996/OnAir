@@ -109,6 +109,6 @@ extension Message {
     /// The role a `register` declares; devices that predate roles are watches.
     public var registerRole: DeviceRole? {
         guard case .register(_, _, _, _, let role) = self else { return nil }
-        return role ?? .watch
+        return role ?? .legacyDefault
     }
 }

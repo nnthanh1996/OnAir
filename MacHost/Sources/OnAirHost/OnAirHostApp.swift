@@ -62,7 +62,7 @@ final class Host {
     /// Operator connection to a local OpenClaw gateway (approvals bridge).
     private(set) var openClaw: OpenClawGateway?
     private(set) var pushNotifier: PushNotifier?
-    /// Device sessions; its `connected` map says which watches are online and how.
+    /// Device sessions; its `connected` map says which devices are online and how.
     private(set) var router: SessionRouter?
     /// The Wi‑Fi port watches connect to, once the listener is up.
     private(set) var wifiPort: UInt16?
@@ -73,7 +73,7 @@ final class Host {
     @ObservationIgnored private(set) lazy var permissions = Permissions(
         keychain: { [weak self] in self?.keychain ?? .notNeeded },
         unlockKeychain: { [weak self] in await self?.unlock() },
-        anyWatchConnected: { [weak self] in !(self?.router?.connected.isEmpty ?? true) }
+        anyDeviceConnected: { [weak self] in !(self?.router?.connected.isEmpty ?? true) }
     )
     @ObservationIgnored private let secrets = SecretStore()
     @ObservationIgnored private var unlocking: Task<Bool, Never>?
