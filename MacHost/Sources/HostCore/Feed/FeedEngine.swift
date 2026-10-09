@@ -99,6 +99,7 @@ public final class FeedEngine {
     public func start(hub: PromptHub, activity: AgentActivity) {
         stop()
         stopped = false
+        reader.sweepStaleSnapshots()
 
         let prompts = hub.events()
         let pending = hub.pending

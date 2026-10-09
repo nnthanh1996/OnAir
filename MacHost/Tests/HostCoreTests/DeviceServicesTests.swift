@@ -16,7 +16,7 @@ struct DeviceServicesTests {
 
     func feed() -> FeedEngine {
         FeedEngine(settings: FeedSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!),
-                   reader: NotificationReader(directory: URL(filePath: "/nonexistent")),
+                   reader: NotificationReader(directory: URL(filePath: "/nonexistent"), tempRoot: URL(filePath: "/nonexistent/tmp")),
                    learner: Learner(file: FileManager.default.temporaryDirectory
                        .appending(path: "learner-\(UUID().uuidString)/feedback.json")),
                    model: nil, publish: { _ in }, pollInterval: .seconds(3600))
