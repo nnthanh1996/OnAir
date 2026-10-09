@@ -29,9 +29,14 @@ public final class FeedEngine {
     /// the settings toggle without waiting for the next ingest.
     public var modelStatus: String {
         guard settings.smartRankingEnabled else { return "Rules only" }
-        guard let model, model.isAvailable else { return "Model unavailable" }
+        guard isModelAvailable else { return "Model unavailable" }
         return "Using Apple on-device model"
     }
+
+    /// Whether the ranking model can run on this Mac right now, whatever the settings toggle says.
+    /// Asked of the engine's own model each time, so it follows the system (a model download
+    /// finishing) and is the one answer the UI and `modelStatus` share.
+    public var isModelAvailable: Bool { model?.isAvailable ?? false }
 
     @ObservationIgnored private let settings: FeedSettings
     @ObservationIgnored private let reader: NotificationReader
@@ -94,6 +99,7 @@ public final class FeedEngine {
     public func start(hub: PromptHub, activity: AgentActivity) {
         stop()
         stopped = false
+        reader.sweepStaleSnapshots()
 
         let prompts = hub.events()
         let pending = hub.pending
@@ -270,7 +276,7 @@ public final class FeedEngine {
             }
         }
 
-        if settings.smartRankingEnabled, let model, model.isAvailable {
+        if settings.smartRankingEnabled, isModelAvailable, let model {
             let examples = learning ? learner.examples(limit: 10) : []
             batch = await Self.runModel(model, on: batch, biases: biases, examples: examples)
         }

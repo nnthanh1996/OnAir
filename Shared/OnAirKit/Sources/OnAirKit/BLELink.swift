@@ -1,4 +1,5 @@
 import CoreBluetooth
+import CryptoKit
 import Foundation
 
 /// GATT layout shared by the Mac (peripheral) and devices (central).
@@ -16,7 +17,7 @@ public enum BLEProtocol {
     /// Advertised name, so a device picks *its* Mac when several run OnAir nearby.
     /// Not a security boundary: the pinned Mac key still verifies every frame.
     public static func localName(macKeyId: String) -> String {
-        "OnAir-\(macKeyId.prefix(8))"
+        "OnAir-\(P256.Signing.PublicKey.fingerprint(ofKeyId: macKeyId))"
     }
 }
 

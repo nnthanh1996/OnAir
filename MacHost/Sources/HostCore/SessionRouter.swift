@@ -14,7 +14,7 @@ public protocol FrameChannel: AnyObject, Sendable {
 }
 
 /// Everything about device sessions that doesn't depend on the transport: authentication,
-/// pairing, dispatching watch messages to the PromptHub, and pushing prompts to devices.
+/// pairing, dispatching device messages (checked against `RolePolicy`) to the PromptHub, and pushing prompts to devices.
 /// Wi‑Fi and Bluetooth feed it Frames through `FrameChannel`s.
 ///
 /// Every session must authenticate with its first frame: either a `register` signed by the
@@ -70,15 +70,15 @@ public final class SessionRouter {
         activityEvents = Task { [weak self] in
             for await working in activityStream {
                 guard let self else { return }
-                broadcast(.activity(working: working, app: activity.app), to: .watch)
+                broadcast(.activity(working: working, app: activity.app))
             }
         }
         let stream = hub.events()
         events = Task { [weak self] in
             for await event in stream {
                 switch event {
-                case .posted(let prompt): self?.broadcast(.prompt(prompt), to: .watch)
-                case .closed(let id, let reason): self?.broadcast(.promptClosed(id: id, reason: reason), to: .watch)
+                case .posted(let prompt): self?.broadcast(.prompt(prompt))
+                case .closed(let id, let reason): self?.broadcast(.promptClosed(id: id, reason: reason))
                 }
             }
         }
@@ -161,16 +161,23 @@ public final class SessionRouter {
         session.deviceKeyId = frame.keyId
         refreshConnected()
 
+        // Who may send what is decided in one place, before any message is handled.
+        let role = registry.role(for: frame.keyId)
+        switch RolePolicy.check(envelope.message, from: role) {
+        case .allowed: break
+        case .wrongRole: return send(.error(code: "wrong_role", message: "Not allowed for this device"), to: session)
+        case .unexpected: return send(.error(code: "unexpected", message: "Unexpected message"), to: session)
+        }
+
         switch envelope.message {
         case .sync:
-            if registry.role(for: frame.keyId) == .phone {
+            if role == .phone {
                 if let feed = feedProvider?() { send(feed, to: session) }
                 return
             }
             for prompt in hub.pending { send(.prompt(prompt), to: session) }
             send(.activity(working: activity.isWorking, app: activity.app), to: session)
         case .choose(let promptId, let optionId):
-            guard requireRole(.watch, session) else { return }
             do {
                 let option = try hub.answer(promptId: promptId, optionId: optionId)
                 send(.result(ok: true, message: option.label), to: session)
@@ -180,21 +187,18 @@ public final class SessionRouter {
         case .unpair:
             try? revoke(frame.keyId)
         case .feedback(let itemId, let signal):
-            guard requireRole(.phone, session) else { return }
             onFeedback?(itemId, signal)
         case .watchCodeRequest:
-            guard requireRole(.phone, session) else { return }
             let info = pairing.begin()
             send(.watchCode(token: info.token, expiresAt: info.expiresAt), to: session)
         case .pushToken(let token):
-            guard requireRole(.watch, session) else { return }
             // APNs tokens are 32 bytes today; allow headroom but refuse junk.
             guard (8...256).contains(token.count) else {
                 return send(.error(code: "pushToken", message: "Invalid push token"), to: session)
             }
             try? registry.setPushToken(token, for: frame.keyId)
         case .ask(let askId, let text):
-            guard let caller = voiceCaller(frame.keyId, session) else { return }
+            guard let caller = voiceCaller(frame.keyId, role) else { return }
             guard let voiceDesk else {
                 return send(.error(code: "unsupported", message: "Voice requests are not set up on this Mac"), to: session)
             }
@@ -208,7 +212,7 @@ public final class SessionRouter {
         case .confirm(let askId, let approve):
             // Bound to the device (VoiceDesk checks the caller), not to this connection: a link
             // replaced while Siri asked "Approve?" still delivers the answer.
-            guard let caller = voiceCaller(frame.keyId, session) else { return }
+            guard let caller = voiceCaller(frame.keyId, role) else { return }
             // Unknown or expired gets a reply the device matches by askId, so it never assumes approval.
             let unknown = VoiceReply(speech: VoiceLines.expired)
             guard let voiceDesk else { return answer(askId, with: unknown, on: session) }
@@ -217,21 +221,20 @@ public final class SessionRouter {
                                                     within: VoiceTurn.Budgets.relayed.final)
                 answer(askId, with: reply ?? unknown, on: session)
             }
-        default:
-            send(.error(code: "unexpected", message: "Unexpected message"), to: session)
+        case .register, .registered, .prompt, .promptClosed, .thinking, .answer, .activity, .result,
+             .error, .feed, .watchCode:
+            return // RolePolicy answered these `unexpected` above.
         }
     }
 
     // MARK: Internals
 
-    /// Who is speaking, by the device's role; a key with no role was revoked.
-    private func voiceCaller(_ keyId: String, _ session: Session) -> VoiceCaller? {
-        switch registry.role(for: keyId) {
-        case .watch: return .watch(keyId: keyId)
-        case .phone: return .phone(keyId: keyId)
-        case nil:
-            send(.error(code: "wrong_role", message: "Not allowed for this device"), to: session)
-            return nil
+    /// Who is speaking, by the device's role. RolePolicy has already refused a key with no role.
+    private func voiceCaller(_ keyId: String, _ role: DeviceRole?) -> VoiceCaller? {
+        switch role {
+        case .watch: .watch(keyId: keyId)
+        case .phone: .phone(keyId: keyId)
+        case nil: nil
         }
     }
 
@@ -241,7 +244,8 @@ public final class SessionRouter {
     }
 
     private func register(_ envelope: Envelope, key: P256.Signing.PublicKey, session: Session) async {
-        guard case .register(_, let rawName, let token, let apnsToken, let role) = envelope.message else { return }
+        guard case .register(_, let rawName, let token, let apnsToken, let claimedRole) = envelope.message else { return }
+        let role = claimedRole ?? .legacyDefault
         // Checked before the token so a second device doesn't burn the first one's pairing window.
         guard pairing.awaitingApproval == nil else {
             return close(session, code: "pairing_busy", message: "Another device is waiting for approval")
@@ -250,13 +254,15 @@ public final class SessionRouter {
         let name = String(rawName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
 
         session.registering = true
-        let approved = await pairing.requestApproval(deviceName: name.isEmpty ? "Unnamed device" : name, role: role ?? .watch)
+        let approved = await pairing.requestApproval(deviceName: name.isEmpty ? "Unnamed device" : name, role: role)
         session.registering = false
         guard approved, session.isOpen else {
             return close(session, code: "denied", message: "Pairing was not approved on the Mac")
         }
         do {
-            try registry.add(publicKey: key, name: name, apnsToken: apnsToken, role: role ?? .watch)
+            // Only roles that are woken by push keep a token (pushes use the watch's APNs topic).
+            try registry.add(publicKey: key, name: name,
+                             apnsToken: RolePolicy.receivesPush(role) ? apnsToken : nil, role: role)
         } catch {
             return close(session, code: "storage", message: "Could not save the device")
         }
@@ -266,17 +272,14 @@ public final class SessionRouter {
     }
 
     /// Sends a feed message to every connected phone (never to watches).
-    public func publishFeed(_ message: Message) { broadcast(message, to: .phone) }
+    public func publishFeed(_ message: Message) { broadcast(message) }
 
-    private func requireRole(_ role: DeviceRole, _ session: Session) -> Bool {
-        guard let keyId = session.deviceKeyId, registry.role(for: keyId) == role else {
-            send(.error(code: "wrong_role", message: "Not allowed for this device"), to: session)
-            return false
+    /// Sends `message` to every authenticated session whose device has the role
+    /// `RolePolicy.audience(of:)` names for it.
+    private func broadcast(_ message: Message) {
+        guard let role = RolePolicy.audience(of: message) else {
+            return assertionFailure("\(message) is not a broadcast")
         }
-        return true
-    }
-
-    private func broadcast(_ message: Message, to role: DeviceRole) {
         for session in sessions.values {
             guard let keyId = session.deviceKeyId else { continue }
             guard let deviceRole = registry.role(for: keyId) else {

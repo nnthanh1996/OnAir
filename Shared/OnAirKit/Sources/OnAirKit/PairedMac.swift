@@ -14,6 +14,22 @@ public struct PairedMac: Codable, Equatable, Sendable {
     }
 
     public func key() throws -> P256.Signing.PublicKey {
-        try P256.Signing.PublicKey(x963Representation: macPublicKey)
+        try P256.Signing.PublicKey(macPublicKey: macPublicKey)
+    }
+
+    /// The Mac's key `fingerprint`; nil if the stored key doesn't decode.
+    public var fingerprint: String? { (try? key())?.fingerprint }
+
+    /// What to call the Mac: its first host name without ".local" (e.g. "Alans-MacBook-Pro"),
+    /// or "Mac" when there's none.
+    public var displayName: String {
+        hosts.first.map { $0.hasSuffix(".local") ? String($0.dropLast(6)) : $0 } ?? "Mac"
+    }
+}
+
+extension P256.Signing.PublicKey {
+    /// A Mac's key as pairing links and `PairedMac` carry it (x9.63).
+    init(macPublicKey: Data) throws {
+        try self.init(x963Representation: macPublicKey)
     }
 }

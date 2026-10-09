@@ -15,6 +15,13 @@ public protocol DeviceLink: AnyObject, Sendable {
     func send(_ frame: Frame) async throws
     func receive() async throws -> Frame
     func close()
+    /// Keep-alive round trip on links that need one (Wi‑Fi); a no-op elsewhere. Declared here,
+    /// not only in the extension, so calls through `any DeviceLink` reach `WiFiLink.ping()`.
+    func ping() async throws
+}
+
+extension DeviceLink {
+    public func ping() async throws {}
 }
 
 extension WiFiLink: DeviceLink {

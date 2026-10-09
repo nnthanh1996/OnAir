@@ -15,6 +15,11 @@ public struct DeviceKey: Sendable {
         try Frame.seal(message, keyId: keyId, sign: signer)
     }
 
+    /// A software key that lives only in memory, never in the Keychain (tests).
+    static func inMemory(_ key: P256.Signing.PrivateKey = P256.Signing.PrivateKey()) -> DeviceKey {
+        DeviceKey(publicKey: key.publicKey, signer: { try key.signature(for: $0) })
+    }
+
     // MARK: Persistence
 
     private enum Kind: UInt8 { case secureEnclave = 1, software = 2 }

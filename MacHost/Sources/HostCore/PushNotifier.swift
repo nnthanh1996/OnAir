@@ -101,13 +101,14 @@ public final class PushNotifier {
         events = nil
     }
 
-    /// Sends one wake-up per offline device with a push token; returns how many were sent.
+    /// Sends one wake-up per offline device with a push token, among the roles
+    /// `RolePolicy.receivesPush` allows; returns how many were sent.
     @discardableResult
     func notify(_ prompt: Prompt) async -> Int {
         guard let credentials = credentials() else { return 0 }
         let sender = sender(for: credentials)
         var sent = 0
-        for device in registry.devices where !router.isConnected(device.keyId) {
+        for device in registry.devices where RolePolicy.receivesPush(device.role) && !router.isConnected(device.keyId) {
             guard let token = device.apnsToken else { continue }
             do {
                 switch try await sender.notifyDecisionWaiting(deviceToken: token, promptId: prompt.id, expiresAt: prompt.expiresAt) {

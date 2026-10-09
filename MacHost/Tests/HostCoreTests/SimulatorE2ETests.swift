@@ -151,7 +151,7 @@ struct PhoneRoleE2ETests {
         let learner = Learner(file: FileManager.default.temporaryDirectory
             .appending(path: "learner-\(UUID().uuidString)/feedback.json"))
         let engine = FeedEngine(settings: FeedSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!),
-                                reader: NotificationReader(directory: URL(filePath: "/nonexistent")),
+                                reader: NotificationReader(directory: URL(filePath: "/nonexistent"), tempRoot: URL(filePath: "/nonexistent/tmp")),
                                 learner: learner, model: nil, publish: { _ in },
                                 pollInterval: .seconds(3600), now: { .now }, publishInterval: .zero,
                                 appName: { _ in nil })
