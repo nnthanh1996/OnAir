@@ -3,7 +3,7 @@ import OnAirKit
 
 /// The sections of the Mac main window's sidebar.
 public enum MainWindowPane: String, CaseIterable, Identifiable, Sendable {
-    case approvals, devices, activity, preferences
+    case approvals, devices, activity, rules, preferences
     public var id: Self { self }
 
     public var title: String {
@@ -11,6 +11,7 @@ public enum MainWindowPane: String, CaseIterable, Identifiable, Sendable {
         case .approvals: "Approvals"
         case .devices: "Devices"
         case .activity: "Activity"
+        case .rules: "Rules"
         case .preferences: "Preferences"
         }
     }
@@ -20,6 +21,7 @@ public enum MainWindowPane: String, CaseIterable, Identifiable, Sendable {
         case .approvals: "checkmark.seal"
         case .devices: "iphone.radiowaves.left.and.right"
         case .activity: "list.bullet.rectangle"
+        case .rules: "point.3.connected.trianglepath.dotted"
         case .preferences: "gearshape"
         }
     }

@@ -59,8 +59,14 @@ struct MainWindowRulesTests {
     @Test func commandCommaSelectsPreferences() {
         #expect(MainWindowPane.forKeyEquivalent(",") == .preferences)
         #expect(MainWindowPane.forKeyEquivalent("x") == nil)
-        #expect(MainWindowPane.allCases == [.approvals, .devices, .activity, .preferences])
+        #expect(MainWindowPane.allCases == [.approvals, .devices, .activity, .rules, .preferences])
         #expect(MainWindowPane.allCases.filter { $0.keyEquivalent != nil } == [.preferences])
+    }
+
+    @Test func rulesPaneHasATitleAndSymbol() {
+        #expect(MainWindowPane.rules.title == "Rules")
+        #expect(MainWindowPane.rules.symbol == "point.3.connected.trianglepath.dotted")
+        #expect(MainWindowPane.rules.keyEquivalent == nil)
     }
 
     @Test func activationPolicy() {
