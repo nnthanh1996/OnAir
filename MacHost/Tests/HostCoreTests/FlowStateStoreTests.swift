@@ -41,10 +41,10 @@ struct FlowStateStoreTests {
         let t0 = Date(timeIntervalSince1970: 1_000_000)
         let writer = FlowStateStore(url: url, maxAge: 100, now: { t0 })
         writer.set(flow: UUID(), node: UUID(), for: "old")
-        let reader = FlowStateStore(url: url, maxAge: 100, now: { t0.addingTimeInterval(101) })
-        #expect(reader.entry(for: "old") == nil)
         let fresh = FlowStateStore(url: url, maxAge: 100, now: { t0.addingTimeInterval(50) })
         #expect(fresh.entry(for: "old") != nil)
+        let reader = FlowStateStore(url: url, maxAge: 100, now: { t0.addingTimeInterval(101) })
+        #expect(reader.entry(for: "old") == nil)
     }
 
     @Test func aDamagedFileStartsEmpty() throws {
@@ -54,7 +54,29 @@ struct FlowStateStoreTests {
         try Data("garbage".utf8).write(to: url)
         let store = FlowStateStore(url: url)
         #expect(store.entry(for: "x") == nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(FileManager.default.fileExists(atPath: url.path + ".corrupt"))
         store.set(flow: UUID(), node: UUID(), for: "x")
         #expect(store.entry(for: "x") != nil)
+    }
+
+    @Test func aMissingFileIsNotQuarantined() throws {
+        let url = flowTestURL("flow-state.json")
+        defer { removeFlowTestDir(url) }
+        _ = FlowStateStore(url: url)
+        #expect(!FileManager.default.fileExists(atPath: url.path + ".corrupt"))
+    }
+
+    @Test func thePurgeOnLoadIsPersisted() throws {
+        let url = flowTestURL("flow-state.json")
+        defer { removeFlowTestDir(url) }
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        FlowStateStore(url: url, maxAge: 100, now: { t0 }).set(flow: UUID(), node: UUID(), for: "old")
+        let before = try Data(contentsOf: url)
+        _ = FlowStateStore(url: url, maxAge: 100, now: { t0.addingTimeInterval(101) })
+        #expect(try Data(contentsOf: url) != before)
+        // Even a reader that thinks it is still fresh no longer finds the entry.
+        let early = FlowStateStore(url: url, maxAge: 100, now: { t0.addingTimeInterval(50) })
+        #expect(early.entry(for: "old") == nil)
     }
 }

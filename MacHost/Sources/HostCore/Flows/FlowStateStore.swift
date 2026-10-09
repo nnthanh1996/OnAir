@@ -24,14 +24,17 @@ public final class FlowStateStore {
     public init(url: URL, maxAge: TimeInterval = 7 * 24 * 3600, now: @escaping @Sendable () -> Date = { .now }) {
         self.url = url
         self.now = now
-        if let data = try? Data(contentsOf: url), let file = try? JSONDecoder().decode(FileShape.self, from: data) {
-            salt = file.salt
-            let cutoff = now().addingTimeInterval(-maxAge)
-            entries = file.entries.filter { $0.value.since >= cutoff }
-        } else {
-            salt = UUID().uuidString
-            entries = [:]
+        salt = UUID().uuidString
+        entries = [:]
+        guard let data = try? Data(contentsOf: url) else { return } // missing file: start empty
+        guard let file = try? JSONDecoder().decode(FileShape.self, from: data) else {
+            PrivateFile.quarantine(url, suffix: ".corrupt") // keep the damaged copy, start empty
+            return
         }
+        salt = file.salt
+        let cutoff = now().addingTimeInterval(-maxAge)
+        entries = file.entries.filter { $0.value.since >= cutoff }
+        if entries.count != file.entries.count { save() } // don't leave expired hashes on disk
     }
 
     public func entry(for itemID: String) -> Entry? { entries[key(itemID)] }
