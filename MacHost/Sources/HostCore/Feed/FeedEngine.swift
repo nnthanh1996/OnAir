@@ -254,6 +254,13 @@ public final class FeedEngine {
 
     // MARK: - Ingest
 
+    /// The current items as dry-run input for the rule editor. In-memory only. These items are
+    /// already post-rule: items an enabled rule muted are gone and pinned ones carry the pinned
+    /// bucket. Approval prompts are left out; approval rules have their own what-if samples.
+    public func recentSamples(limit: Int = 25) -> [DryRunSample] {
+        Array(ranked.lazy.filter { !$0.event.id.hasPrefix("prompt:") }.prefix(limit).map(DryRunSample.feed))
+    }
+
     /// Filters, dedupes, ranks and merges `events`. Also what the poller and subscriptions call.
     public func ingest(_ events: [ActivityEvent]) async {
         for id in events.lazy.filter({ $0.source == .macApp }).compactMap(\.bundleID) where !seenBundleIDs.contains(id) {
