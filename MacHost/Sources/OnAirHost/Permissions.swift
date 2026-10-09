@@ -23,6 +23,7 @@ final class Permissions {
     @ObservationIgnored private let anyDeviceConnected: () -> Bool
     @ObservationIgnored private let fullDiskAccess: @Sendable () -> Bool
     @ObservationIgnored private let touchNotifications: @Sendable () -> Void
+    @ObservationIgnored private var fullDiskAccessRecheck = FullDiskAccessRecheck()
 
     /// `fullDiskAccess` and `touchNotifications` default to the real notification database.
     /// The decisions behind each status live in `PermissionRules` (HostCore), which is tested;
@@ -39,14 +40,17 @@ final class Permissions {
         refresh()
     }
 
-    func refresh() {
+    /// Reads every status again. Full Disk Access is only checked again on activation when the
+    /// user may have changed it (see `FullDiskAccessRecheck`).
+    func refresh(_ trigger: FullDiskAccessRecheck.Trigger = .explicit) {
         statuses[.keychain] = PermissionRules.status(forKeychain: keychain())
         statuses[.bluetooth] = PermissionRules.status(forBluetooth: CBManager.authorization)
         statuses[.localNetwork] = PermissionRules.status(forLocalNetwork: anyDeviceConnected())
         statuses[.music] = Self.musicStatus(ask: false)
         signing = Self.currentSigning()
-        // Opening the notification database copies it, so never on the main actor; the row
-        // updates when the check finishes.
+        // Opening the notification database copies it, so never on the main actor and not on
+        // every activation; the row updates when the check finishes.
+        guard fullDiskAccessRecheck.shouldCheck(trigger) else { return }
         let check = fullDiskAccess
         Task { [weak self] in
             let allowed = await Task.detached { check() }.value
@@ -61,6 +65,8 @@ final class Permissions {
             // Asking again shows the macOS dialog; it can't be granted from System Settings.
             await unlockKeychain()
         case (.music, .notAsked), (.music, .unknown):
+            // Asking needs Music running: launch it and give it a moment, without blocking a thread.
+            if Self.launchMusicIfNeeded() { try? await Task.sleep(for: .seconds(2)) }
             // Blocks while the consent dialog is up, so off the main actor.
             _ = await Task.detached { Self.musicStatus(ask: true) }.value
         case (.fullDiskAccess, _):
@@ -69,9 +75,11 @@ final class Permissions {
             // or add it with the + button.
             let touch = touchNotifications
             await Task.detached { touch() }.value
+            fullDiskAccessRecheck.openedSettings()
             NSWorkspace.shared.open(item.settingsURL)
             NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         default:
+            fullDiskAccessRecheck.openedSettings()
             NSWorkspace.shared.open(item.settingsURL)
         }
         refresh()
@@ -86,18 +94,22 @@ final class Permissions {
 
     // MARK: System checks
 
-    /// Apple Events consent for Music. Asking launches Music if it isn't running.
+    nonisolated private static let musicBundleID = "com.apple.Music"
+
+    /// Launches Music in the background unless it's running; true when it launched it.
+    private static func launchMusicIfNeeded() -> Bool {
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: musicBundleID).isEmpty,
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: musicBundleID)
+        else { return false }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        return true
+    }
+
+    /// Apple Events consent for Music; `ask` shows the consent dialog (Music must be running).
     nonisolated private static func musicStatus(ask: Bool) -> Status {
-        let bundleID = "com.apple.Music"
-        if ask, NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty,
-           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            NSWorkspace.shared.openApplication(at: url, configuration: {
-                let configuration = NSWorkspace.OpenConfiguration()
-                configuration.activates = false
-                return configuration
-            }())
-            Thread.sleep(forTimeInterval: 2)
-        }
+        let bundleID = musicBundleID
         var target = AEAddressDesc()
         let data = Array(bundleID.utf8)
         guard AECreateDesc(typeApplicationBundleID, data, data.count, &target) == noErr else { return .unknown("") }

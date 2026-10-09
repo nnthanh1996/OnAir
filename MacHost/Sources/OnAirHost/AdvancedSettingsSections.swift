@@ -230,7 +230,7 @@ struct PermissionsSection: View {
         }
         .onAppear { permissions.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            permissions.refresh() // e.g. back from System Settings
+            permissions.refresh(.activated) // e.g. back from System Settings
         }
     }
 
