@@ -9,6 +9,7 @@ public struct ProblemLog: Equatable, Sendable {
         case openClawURL
         case wifi
         case revoke
+        case flows
     }
 
     private var entries: [(source: Source, text: String)] = []

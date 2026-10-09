@@ -48,6 +48,8 @@ public final class FeedEngine {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let appName: @MainActor (String) -> String?
     @ObservationIgnored private let ranker: Ranker
+    /// Feed flows the user enabled. Nil (or no matching flow) leaves ranking untouched.
+    @ObservationIgnored public var flowRunner: FlowRunner?
 
     /// The ranked store behind `items` (same order, same ids).
     @ObservationIgnored private var ranked: [RankedItem] = []
@@ -266,7 +268,8 @@ public final class FeedEngine {
         guard !fresh.isEmpty else { return }
 
         // Rules, then keep only what could survive the memory cap so the model never sees a backlog.
-        var batch = Self.ordered(fresh.map(ranker.rank)).prefix(Self.memoryLimit).map { $0 }
+        let (decidedByFlows, open) = applyFlows(to: fresh.map(ranker.rank))
+        var batch = Self.ordered(open).prefix(Self.memoryLimit).map { $0 }
 
         let learning = settings.learningEnabled
         var biases: [String: Int] = [:]
@@ -288,6 +291,9 @@ public final class FeedEngine {
             batch[i].why = bias > 0 ? "You often mark \(app) important" : "You often mark \(app) not important"
         }
 
+        // Items a flow decided skip the learner and the model, and join the batch afterwards.
+        batch.append(contentsOf: decidedByFlows)
+
         // Re-check after the model's suspension point: another ingest may have added the same ids.
         let present = Set(ranked.map(\.event.id))
         batch.removeAll { present.contains($0.event.id) }
@@ -295,6 +301,7 @@ public final class FeedEngine {
 
         ranked = Array(Self.ordered(Self.capUrgent(ranked + batch)).prefix(Self.memoryLimit))
         let kept = Set(ranked.map(\.event.id))
+        for item in present.union(batch.map(\.event.id)) where !kept.contains(item) { flowRunner?.states.clear(item) }
         eventApps = eventApps.filter { kept.contains($0.key) }
         Self.log.debug("ingested \(batch.count, privacy: .public) items, holding \(self.ranked.count, privacy: .public)")
         changed()
@@ -310,7 +317,27 @@ public final class FeedEngine {
         guard ranked.contains(where: { $0.event.id == id }) else { return }
         ranked.removeAll { $0.event.id == id }
         eventApps[id] = nil
+        flowRunner?.states.clear(id)
         changed()
+    }
+
+    /// Runs enabled feed flows over freshly ranked items. Returns the items a flow decided (already
+    /// adjusted; muted ones are gone) and the rest, which go on to the learner and the model.
+    /// Approvals are left to approval flows.
+    private func applyFlows(to items: [RankedItem]) -> (decided: [RankedItem], open: [RankedItem]) {
+        guard let flowRunner else { return ([], items) }
+        var decided: [RankedItem] = [], open: [RankedItem] = []
+        for item in items {
+            guard item.event.kind != .approval,
+                  let decision = flowRunner.decide(FeedFlowStage.flowEvent(for: item), itemID: item.event.id)
+            else { open.append(item); continue }
+            if let adjusted = FeedFlowStage.apply(decision.outcome.actions, to: item, flowName: decision.flow.name) {
+                decided.append(adjusted)
+            } else {
+                flowRunner.states.clear(item.event.id) // muted: the item never enters the feed
+            }
+        }
+        return (decided, open)
     }
 
     /// The one global URGENT cap: whatever the rules, the model and the learner decided, at most

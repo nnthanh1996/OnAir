@@ -28,6 +28,11 @@ public final class PromptHub {
         case closed(UUID, CloseReason)
     }
 
+    /// Lets the user's approval flows answer a prompt before anyone is asked. Returns the option
+    /// to answer with, or nil to post the prompt as usual. An option that is not one of the
+    /// prompt's own is ignored.
+    @ObservationIgnored public var interceptor: (@MainActor (Prompt) -> Option?)?
+
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Outcome, Never>] = [:]
     @ObservationIgnored private var subscribers: [UUID: AsyncStream<Event>.Continuation] = [:]
 
@@ -48,7 +53,10 @@ public final class PromptHub {
 
     /// Publishes `prompt` and suspends until it is answered, expires or is cancelled.
     public func post(_ prompt: Prompt) async -> Outcome {
-        await withCheckedContinuation { continuation in
+        if let option = interceptor?(prompt), prompt.options.contains(option) {
+            return .answered(option)
+        }
+        return await withCheckedContinuation { continuation in
             waiters[prompt.id] = continuation
             pending.append(prompt)
             emit(.posted(prompt))
