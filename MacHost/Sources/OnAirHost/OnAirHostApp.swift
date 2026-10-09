@@ -6,16 +6,6 @@ import Security
 import SwiftUI
 import OnAirKit
 
-/// Whether this Mac's secrets (its identity key and saved tokens) are loaded from the Keychain.
-enum KeychainAccess: Equatable {
-    /// Not read yet: no watch is paired, so nothing needs the Mac's key until pairing.
-    case notNeeded
-    /// Reading, which may wait for the macOS "allow access" dialog.
-    case waiting
-    case allowed
-    case failed(String)
-}
-
 @MainActor @Observable
 final class Host {
     let hub = PromptHub()

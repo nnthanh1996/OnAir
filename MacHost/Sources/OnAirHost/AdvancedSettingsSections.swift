@@ -235,17 +235,13 @@ struct PermissionsSection: View {
     }
 
     private var signing: (text: String, color: Color, explanation: String) {
-        switch permissions.signing {
-        case .team(let team):
-            ("Everything", .green,
-             "Signed with your Apple Development certificate (team \(team)), so macOS remembers the Keychain and privacy answers when OnAir is rebuilt.")
-        case .localCertificate:
-            ("Privacy only", .orange,
-             "Privacy answers are remembered, but the Keychain asks for your password after each rebuild: it only trusts builds signed with an Apple Team ID. Add your Apple ID in Xcode › Settings › Accounts (free) to get an Apple Development certificate, then start OnAir with run-host.sh again.")
-        case .temporary:
-            ("No", .red,
-             "This build has a temporary signature, so macOS asks again after every rebuild. Start OnAir with run-host.sh.")
+        let kind = permissions.signing
+        let color: Color = switch kind {
+        case .team: .green
+        case .localCertificate: .orange
+        case .temporary: .red
         }
+        return (kind.summary, color, kind.explanation)
     }
 
     private func row(_ item: Permissions.Item) -> some View {
@@ -263,8 +259,8 @@ struct PermissionsSection: View {
             Spacer()
             statusView(status)
             // The Keychain is asked through its own dialog (never System Settings); not while it's up.
-            if status != .allowed, !(item == .keychain && permissions.keychainWaiting) {
-                Button(status == .notAsked || item == .music || item == .keychain ? "Allow…" : "Open Settings…") {
+            if let action = PermissionRules.action(for: item, status: status, keychainWaiting: permissions.keychainWaiting) {
+                Button(action.label) {
                     Task { await permissions.request(item) }
                 }
             }
