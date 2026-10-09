@@ -64,11 +64,31 @@ struct ApprovalFlowTests {
         #expect(g.decide(prompt(risk: .low, options: [always, deny])) == nil)
     }
 
-    @Test func approveOptionFromTheVoiceDeskCounts() throws {
+    @Test func theApproveOptionCountsForOtherSources() throws {
         let (g, dir) = try gate([FlowBuilder.quietApprovals()])
         defer { removeFlowTestDir(dir) }
         let approve = Option(id: "approve", label: "Approve")
         #expect(g.decide(prompt(risk: .low, options: [approve, Option(id: "deny", label: "Deny")])) == approve)
+    }
+
+    @Test func theVoiceDesksOwnCardsAreNeverIntercepted() throws {
+        let (g, dir) = try gate([autoAllowFlow()])
+        defer { removeFlowTestDir(dir) }
+        let approve = Option(id: "approve", label: "Approve")
+        let card = prompt(risk: .low, options: [approve, Option(id: "deny", label: "Deny")], source: "agent")
+        #expect(g.decide(card) == nil)
+    }
+
+    @Test func anInterceptedPromptLeavesNoParkedState() throws {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval"), a = b.add("action.autoAllow")
+        let s = b.add(KindID.state, ["name": .string("Parked")])
+        b.link(t, to: a); b.link(a, to: s)
+        let (g, dir) = try gate([b.flow(scope: .approval)])
+        defer { removeFlowTestDir(dir) }
+        let p = prompt(risk: .low)
+        #expect(g.decide(p) == allow)
+        #expect(g.runner.states.entry(for: FeedEngine.promptItemID(p.id)) == nil)
     }
 
     @Test func autoDenyPicksDeny() throws {

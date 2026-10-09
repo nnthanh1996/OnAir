@@ -17,18 +17,22 @@ public struct ApprovalFlowGate {
     public init(runner: FlowRunner) { self.runner = runner }
 
     public func decide(_ prompt: Prompt) -> Option? {
+        // The voice desk's own Mac-action cards (source "agent") are answered only by the asker: an
+        // interceptor answer would run the action despite the spoken answer, or cancel it before Siri asks.
+        guard prompt.source != "agent" else { return nil }
         let event = FlowEvent(
             scope: .approval, source: FeedEngine.source(forPrompt: prompt.source).rawValue,
             app: prompt.app?.name, risk: prompt.risk.rawValue,
             text: prompt.title + "\n" + (prompt.body ?? ""))
-        guard let decision = runner.decide(event, itemID: FeedEngine.promptItemID(prompt.id)) else { return nil }
+        let itemID = FeedEngine.promptItemID(prompt.id)
+        guard let decision = runner.decide(event, itemID: itemID) else { return nil }
         for action in decision.outcome.actions {
             switch action.kind {
             case "action.autoAllow":
                 guard prompt.risk != .high else { return nil }
-                return option(in: prompt, ids: Self.allowIDs)
+                return answered(option(in: prompt, ids: Self.allowIDs), itemID)
             case "action.autoDeny":
-                return option(in: prompt, ids: Self.denyIDs)
+                return answered(option(in: prompt, ids: Self.denyIDs), itemID)
             case "action.askOnWatch":
                 return nil
             default:
@@ -36,6 +40,12 @@ public struct ApprovalFlowGate {
             }
         }
         return nil
+    }
+
+    /// An answered prompt never reaches the watch, so a state the flow parked for it would be orphaned.
+    private func answered(_ option: Option?, _ itemID: String) -> Option? {
+        if option != nil { runner.states.clear(itemID) }
+        return option
     }
 
     private func option(in prompt: Prompt, ids: [String]) -> Option? {
