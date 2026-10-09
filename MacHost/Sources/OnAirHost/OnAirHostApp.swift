@@ -10,11 +10,8 @@ final class Host {
     let hub = PromptHub()
     let activity = AgentActivity()
     let registry = DeviceRegistry()
-    private(set) var pairing: Pairing?
     /// Problems for the menu bar panel, one line per source; fixed ones clear.
     private(set) var problems = ProblemLog()
-    /// Present once the identity loaded; shown in the menu when Bluetooth can't serve.
-    private(set) var bluetooth: BLETransport?
     let pushSettings = PushSettings()
     let agentSettings = AgentSettings()
     let openClawSettings = OpenClawSettings()
@@ -51,13 +48,18 @@ final class Host {
     )
     /// Operator connection to a local OpenClaw gateway (approvals bridge).
     private(set) var openClaw: OpenClawGateway?
-    private(set) var pushNotifier: PushNotifier?
+    /// Pairing, device sessions, push and the listeners; present once the Mac's key loaded.
+    private(set) var services: DeviceServices?
+    var pairing: Pairing? { services?.pairing }
+    /// Shown in the menu when Bluetooth can't serve.
+    var bluetooth: BLETransport? { services?.bluetooth }
+    var pushNotifier: PushNotifier? { services?.pushNotifier }
     /// Device sessions; its `connected` map says which devices are online and how.
-    private(set) var router: SessionRouter?
+    var router: SessionRouter? { services?.router }
     /// The Wi‑Fi port watches connect to, once the listener is up.
-    private(set) var wifiPort: UInt16?
+    var wifiPort: UInt16? { services?.wifiPort }
     /// Short fingerprint of this Mac's key, as watches and the iPhone app show it.
-    private(set) var macFingerprint: String?
+    var macFingerprint: String? { services?.macFingerprint }
     /// Reads the Mac's secrets once, then starts serving devices.
     @ObservationIgnored private(set) lazy var keychainGate = KeychainGate { [weak self] in
         try await self?.loadSecretsAndStart()
@@ -71,23 +73,17 @@ final class Host {
         anyDeviceConnected: { [weak self] in !(self?.router?.connected.isEmpty ?? true) }
     )
     @ObservationIgnored private let secrets = SecretStore()
-    @ObservationIgnored private let localSocket: LocalSocketServer
+    /// `onair` and hooks reach the host here; notifications they post go into the feed.
+    @ObservationIgnored private lazy var localSocket = LocalSocketServer(hub: hub, activity: activity) { [weak self] request, app in
+        await self?.feed.notify(request, app: app)
+    } agentFeed: { [weak self] in
+        self?.feed.agentItems() ?? []
+    }
     @ObservationIgnored private var pairRequests: PairRequestPresenter?
-    @ObservationIgnored private var wifi: WiFiTransport?
-    /// Starting the Wi‑Fi listener; done once it has bound a port (or failed).
-    @ObservationIgnored private var listening: Task<Void, Never>?
 
     init() {
-        // `feed` is lazy and `self` isn't usable yet, so deliver through a box filled in below.
-        let delivery = Delivery()
-        localSocket = LocalSocketServer(hub: hub, activity: activity) { request, app in
-            await delivery.feed?.notify(request, app: app)
-        } agentFeed: {
-            delivery.feed?.agentItems() ?? []
-        }
         // The feed runs from launch, independent of pairing and the Keychain; it publishes
         // through the router only once that exists.
-        delivery.feed = feed
         feed.start(hub: hub, activity: activity)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: .main) { [weak self] _ in
@@ -115,7 +111,7 @@ final class Host {
         guard await unlock() else { return }
         // A pairing code carries the Wi‑Fi port, so wait until the listener has bound one:
         // it may not be the saved port (another app can hold it).
-        await listening?.value
+        await services?.listened()
         pairing?.begin()
     }
 
@@ -136,47 +132,17 @@ final class Host {
 
     /// Starts pairing, device sessions, push and the Wi‑Fi/Bluetooth listeners with the Mac's key.
     private func start(with identity: Identity) {
-        // The port paired watches know: the last one bound, else the default.
-        let savedPort = UInt16(exactly: UserDefaults.standard.integer(forKey: Self.wifiPortKey)) ?? 0
-        let preferredPort = savedPort == 0 ? WiFiTransport.defaultPort : savedPort
-        let pairing = Pairing(identity: identity, port: preferredPort)
-        let router = SessionRouter(
-            identity: identity, hub: hub, activity: activity, registry: registry, pairing: pairing
-        )
-        // Another app may hold the port (e.g. a design tool on 47823): fall back to a nearby one.
-        let wifi = WiFiTransport(router: router, identity: identity, port: preferredPort,
-                                 fallbacks: [WiFiTransport.defaultPort] + WiFiTransport.fallbackPorts)
-        let bluetooth = BLETransport(router: router, identity: identity)
-        self.pairing = pairing
-        self.router = router
-        macFingerprint = identity.publicKey.fingerprint
-        pairRequests = PairRequestPresenter(pairing: pairing)
-        self.wifi = wifi
-        self.bluetooth = bluetooth
         let settings = pushSettings
-        let pushNotifier = PushNotifier(hub: hub, registry: registry, router: router,
-                                        credentials: { settings.credentials() })
-        self.pushNotifier = pushNotifier
-        // The feed: phones get a snapshot on sync and every (throttled) change; ratings train it.
-        let feed = feed
-        router.feedProvider = { [feed] in feed.snapshot() }
-        router.onFeedback = { [feed] id, signal in feed.feedback(itemId: id, signal: signal) }
-        router.voiceDesk = voiceDesk
+        let services = DeviceServices(
+            identity: identity, hub: hub, activity: activity, registry: registry,
+            feed: feed, voiceDesk: voiceDesk, pushCredentials: { settings.credentials() }
+        )
+        self.services = services
+        pairRequests = PairRequestPresenter(pairing: services.pairing)
         applyOpenClawSettings()
-        router.start()
-        pushNotifier.start()
-        bluetooth.start()
-        listening = Task {
-            do {
-                let port = try await wifi.start()
-                pairing.port = port // new pairing codes carry the port actually in use
-                wifiPort = port
-                UserDefaults.standard.set(Int(port), forKey: Self.wifiPortKey)
-                problems.set(.wifi, port == preferredPort ? nil
-                    : "Port \(preferredPort) is in use by another app, so OnAir is using port \(port). Pair your watch again.")
-            } catch {
-                problems.set(.wifi, "Wi‑Fi listener failed: \(error)")
-            }
+        services.start()
+        Task {
+            if let result = await services.listened() { problems.set(.wifi, result.problem) }
         }
     }
 
@@ -194,7 +160,6 @@ final class Host {
         openClaw.start(url: url, token: openClawSettings.token())
     }
 
-    private static let wifiPortKey = "wifiPort"
     static let learnerFile = URL.applicationSupportDirectory.appending(path: "OnAir/feedback.json")
 
     func revoke(_ device: Device) {
@@ -292,10 +257,4 @@ private struct MenuBarLabel: View {
                 host.openMainWindow = open
             }
     }
-}
-
-/// Lets the local socket reach the feed, which is created after the socket server.
-@MainActor
-private final class Delivery {
-    var feed: FeedEngine?
 }
