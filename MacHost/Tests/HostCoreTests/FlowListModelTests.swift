@@ -64,7 +64,8 @@ struct FlowListModelTests {
             flowName: "Quiet", lines: ["Auto-allow — acts without asking you"])))
         #expect(store.enabled(.approval).isEmpty)
 
-        #expect(list.enable(quiet.id, confirmingRisk: true) == .enabled)
+        let r1 = list.enable(quiet.id, confirmingRisk: true)
+        #expect(r1 == .enabled)
         #expect(store.enabled(.approval).count == 1)
     }
 
@@ -72,7 +73,8 @@ struct FlowListModelTests {
         let (list, store, url) = make(); defer { removeFlowTestDir(url) }
         let mute = FlowBuilder.muteAll()
         try store.save(mute)
-        #expect(list.enable(mute.id, confirmingRisk: false) == .enabled)
+        let r2 = list.enable(mute.id, confirmingRisk: false)
+        #expect(r2 == .enabled)
     }
 
     @Test func enablingAnInvalidRuleListsWhatIsWrong() throws {
@@ -83,23 +85,28 @@ struct FlowListModelTests {
         b.link(t, to: c)
         let bad = b.flow(scope: .feed)
         try store.save(bad)
-        #expect(list.enable(bad.id, confirmingRisk: true) == .invalid(["“App” is required"]))
+        let r3 = list.enable(bad.id, confirmingRisk: true)
+        #expect(r3 == .invalid(["“App” is required"]))
     }
 
     @Test func enablingAMissingRuleFailsPlainly() {
         let (list, _, url) = make(); defer { removeFlowTestDir(url) }
-        #expect(list.enable(UUID(), confirmingRisk: false) == .failed("That rule no longer exists"))
+        let r4 = list.enable(UUID(), confirmingRisk: false)
+        #expect(r4 == .failed("That rule no longer exists"))
     }
 
     @Test func disableAndDeleteReportNilOnSuccess() throws {
         let (list, store, url) = make(); defer { removeFlowTestDir(url) }
         let mute = FlowBuilder.muteAll()
         try store.save(mute); try store.enable(mute.id, confirmingRisk: false)
-        #expect(list.disable(mute.id) == nil)
+        let r5 = list.disable(mute.id)
+        #expect(r5 == nil)
         #expect(store.enabled(.feed).isEmpty)
-        #expect(list.delete(mute.id) == nil)
+        let r6 = list.delete(mute.id)
+        #expect(r6 == nil)
         #expect(store.flows.isEmpty)
-        #expect(list.disable(UUID()) == "That rule no longer exists")
+        let r7 = list.disable(UUID())
+        #expect(r7 == "That rule no longer exists")
     }
 
     @Test func makeNewIsNotSavedAndSortsLast() throws {
@@ -125,7 +132,8 @@ struct FlowListModelTests {
         for f in [a, b, c] { try store.enable(f.id, confirmingRisk: false) }
         try store.enable(approval.id, confirmingRisk: true)
 
-        #expect(list.move(c.id, up: true) == nil)
+        let r8 = list.move(c.id, up: true)
+        #expect(r8 == nil)
         #expect(list.enabled(.feed).map(\.name) == ["A", "C", "B"])
         #expect(store.flows.first { $0.id == approval.id }?.priority == 7) // other scope untouched
     }
@@ -138,8 +146,29 @@ struct FlowListModelTests {
         #expect(!list.canMove(a.id, up: true))
         #expect(!list.canMove(b.id, up: false))
         #expect(list.canMove(a.id, up: false))
-        #expect(list.move(a.id, up: true) == nil)
+        let r9 = list.move(a.id, up: true)
+        #expect(r9 == nil)
         #expect(list.enabled(.feed).map(\.name) == ["A", "B"])
         #expect(!list.canMove(UUID(), up: true))
+    }
+
+    @Test func reorderingRenumbersSameScopeDraftsAfterTheEnabledRules() throws {
+        let (list, store, url) = make(); defer { removeFlowTestDir(url) }
+        let a = FlowBuilder.muteAll(name: "A", priority: 0), b = FlowBuilder.muteAll(name: "B", priority: 1)
+        let d1 = FlowBuilder.muteAll(name: "D1", priority: 1), d2 = FlowBuilder.muteAll(name: "D2", priority: 5)
+        let approval = FlowBuilder.quietApprovals(name: "Q", priority: 7)
+        for f in [a, b, d1, d2, approval] { try store.save(f) }
+        for f in [a, b] { try store.enable(f.id, confirmingRisk: false) }
+
+        let result = list.move(b.id, up: true)
+        #expect(result == nil)
+        #expect(list.enabled(.feed).map(\.name) == ["B", "A"])
+        func priority(_ f: Flow) -> Int? { store.flows.first { $0.id == f.id }?.priority }
+        #expect(priority(b) == 0)
+        #expect(priority(a) == 1)
+        #expect(priority(d1) == 2)
+        #expect(priority(d2) == 3)
+        #expect(priority(approval) == 7)
+        #expect(store.flows.first { $0.id == d1.id }?.status == .draft)
     }
 }
