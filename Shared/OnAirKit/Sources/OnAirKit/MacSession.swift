@@ -1,10 +1,6 @@
 import CryptoKit
 import Foundation
 import Observation
-import OSLog
-
-/// Link selection and connection outcomes: `log stream --predicate 'subsystem == "com.alannguyen.onair"'`.
-private let log = Logger(subsystem: "com.alannguyen.onair", category: "link")
 
 /// A device's paired session with the Mac: pairing, connecting with backoff, Wi‑Fi/Bluetooth
 /// selection, signed frames, unpairing. Owners (the watch, the iPhone) react through callbacks.
@@ -38,38 +34,39 @@ public final class MacSession {
     @ObservationIgnored private let deviceName: @MainActor () -> String
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let maxReconnectDelay: Duration
+    @ObservationIgnored private let connector: LinkConnector
+    @ObservationIgnored private let deviceKey: CachedDeviceKey
+    @ObservationIgnored private let pendingUnpair: PendingUnpair
 
     @ObservationIgnored private var link: (any DeviceLink)?
-    /// A Mac this device unpaired from while it couldn't reach it. It's told the next time it can
-    /// be reached, so it stops listing (and trusting) this device too.
-    @ObservationIgnored private var pendingUnpair: PairedMac? {
-        didSet { defaults.set(pendingUnpair.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.pendingUnpairKey) }
-    }
-    @ObservationIgnored private var unpairDelivery: Task<Void, Never>?
     /// A Wi‑Fi link found while running on Bluetooth; the next session adopts it.
-    @ObservationIgnored private var upgrade: WiFiLink?
+    @ObservationIgnored private var upgrade: (any DeviceLink)?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var replay = ReplayGuard()
-    @ObservationIgnored private var deviceKey: DeviceKey?
     @ObservationIgnored private var noticeReset: Task<Void, Never>?
 
-    private static let macDefaultsKey = "pairedMac"
-    private static let pendingUnpairKey = "pendingUnpair"
+    static let macDefaultsKey = "pairedMac"
 
     /// Retries start at 1 s and double up to `maxReconnectDelay`, so short drops recover quickly
     /// while a Mac that's off or away costs little battery. Opening the app always starts over
     /// with an immediate attempt.
+    ///
+    /// `connector` and `deviceKey` are for tests (fake links, a throwaway key); apps keep the defaults.
     public init(role: DeviceRole, deviceName: @escaping @MainActor () -> String,
-                defaults: UserDefaults = .standard, maxReconnectDelay: Duration = .seconds(300)) {
+                defaults: UserDefaults = .standard, maxReconnectDelay: Duration = .seconds(300),
+                connector: LinkConnector = .live,
+                deviceKey: @escaping @MainActor () throws -> DeviceKey = DeviceKey.loadOrCreate) {
         self.role = role
         self.deviceName = deviceName
         self.defaults = defaults
         self.maxReconnectDelay = maxReconnectDelay
+        self.connector = connector
+        let keys = CachedDeviceKey(load: deviceKey)
+        self.deviceKey = keys
         let stored = defaults.data(forKey: Self.macDefaultsKey)
             .flatMap { try? JSONDecoder().decode(PairedMac.self, from: $0) }
         mac = stored
-        pendingUnpair = defaults.data(forKey: Self.pendingUnpairKey)
-            .flatMap { try? JSONDecoder().decode(PairedMac.self, from: $0) }
+        pendingUnpair = PendingUnpair(defaults: defaults, connector: connector, deviceKey: keys)
         status = stored == nil ? .unpaired : .offline("Not connected")
     }
 
@@ -78,12 +75,7 @@ public final class MacSession {
         return false
     }
 
-    private func key() throws -> DeviceKey {
-        if let deviceKey { return deviceKey }
-        let key = try DeviceKey.loadOrCreate()
-        deviceKey = key
-        return key
-    }
+    private func key() throws -> DeviceKey { try deviceKey.get() }
 
     // MARK: Pairing
 
@@ -97,7 +89,7 @@ public final class MacSession {
         notice = "Approve this device on your Mac"
         do {
             let key = try key()
-            let link = try await reach(info.hosts, port: info.port, pinning: try info.macKey())
+            let link = try await connector.reach(info.hosts, info.port, try info.macKey())
             defer { link.close() }
             try await link.send(key.seal(.register(
                 publicKey: key.publicKey.x963Representation,
@@ -112,7 +104,7 @@ public final class MacSession {
                 defaults.set(try JSONEncoder().encode(mac), forKey: Self.macDefaultsKey)
                 self.mac = mac
                 // Paired with that Mac again: telling it about the earlier unpair would undo this.
-                if pendingUnpair?.macPublicKey == mac.macPublicKey { cancelPendingUnpair() }
+                pendingUnpair.cancel(ifFor: mac.macPublicKey)
                 show("Paired") // clears itself; the status line is enough afterwards
                 // The app may have become active while we waited for approval and started a
                 // loop for the previous Mac; replace it with one for this Mac.
@@ -136,7 +128,7 @@ public final class MacSession {
 
     /// Keeps a connection to the paired Mac, reconnecting with backoff, until `disconnect()`.
     public func connect() {
-        deliverPendingUnpair() // the app is running again: a good moment to try
+        pendingUnpair.deliver() // the app is running again: a good moment to try
         // Not while pairing: a loop for the previously paired Mac would fail against the new
         // one and overwrite the pairing status. Pairing reconnects itself when it finishes.
         guard status != .pairing, let mac else { return }
@@ -147,14 +139,13 @@ public final class MacSession {
             loop.cancel()
             self.loop = nil
         }
-        loop = Task { [weak self] in
-            var delay = Duration.seconds(1)
+        loop = Task { [weak self, maxReconnectDelay] in
+            var backoff = ReconnectBackoff(max: maxReconnectDelay)
             while !Task.isCancelled {
                 // Ends once this Mac is forgotten or replaced by a new pairing.
                 guard let self, self.mac == mac else { return }
-                if await self.runSession(mac) { delay = .seconds(1) }
-                try? await Task.sleep(for: delay)
-                delay = min(delay * 2, self.maxReconnectDelay)
+                let accepted = await self.runSession(mac)
+                try? await Task.sleep(for: backoff.next(accepted: accepted))
             }
         }
     }
@@ -188,7 +179,7 @@ public final class MacSession {
                 self.upgrade = nil
                 link = upgrade
             } else {
-                link = try await reach(mac.hosts, port: mac.port, pinning: macKey)
+                link = try await connector.reach(mac.hosts, mac.port, macKey)
             }
         } catch {
             if !Task.isCancelled { status = .offline("Mac not reachable") }
@@ -202,8 +193,8 @@ public final class MacSession {
         self.link = link
         // Still `.connecting`: only the Mac's first reply shows it accepted this device.
         var accepted = false
-        let background = Task { [weak self] in
-            if let wifi = link as? WiFiLink {
+        let background = Task { [weak self, connector] in
+            if link.kind == .wifi {
                 // A ping every 20 s keeps an idle WebSocket open and notices a Mac that went
                 // silent (asleep, off the network): no pong within 10 s ends the session, and
                 // the loop reconnects instead of waiting on a dead connection.
@@ -211,7 +202,8 @@ public final class MacSession {
                     try? await Task.sleep(for: .seconds(20))
                     guard !Task.isCancelled else { return }
                     do {
-                        try await self?.withDeadline(.seconds(10), closing: wifi) { try await wifi.ping() }
+                        // (As before: nothing to do once the session itself is gone.)
+                        if self != nil { try await withDeadline(.seconds(10), closing: link) { try await link.ping() } }
                     } catch {
                         link.close()
                         return
@@ -221,7 +213,7 @@ public final class MacSession {
                 // On Bluetooth: move back to Wi‑Fi as soon as it's reachable again.
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(30))
-                    guard let self, let wifi = try? await self.reachWiFi(mac.hosts, port: mac.port, pinning: macKey)
+                    guard let self, let wifi = try? await connector.reachWiFi(mac.hosts, mac.port, macKey)
                     else { continue }
                     guard !Task.isCancelled else { return wifi.close() }
                     self.upgrade = wifi
@@ -270,39 +262,7 @@ public final class MacSession {
         if case .connected = status { told = (try? await send(.unpair)) != nil }
         disconnect()
         forgetMac(notice: nil)
-        if !told {
-            pendingUnpair = mac
-            deliverPendingUnpair()
-        }
-    }
-
-    /// Tells the Mac from an earlier unpair, if any, over a short connection of its own. Kept
-    /// for a later try when the Mac can't be reached (asleep, away, Wi‑Fi off).
-    private func deliverPendingUnpair() {
-        guard let pending = pendingUnpair, unpairDelivery == nil else { return }
-        unpairDelivery = Task { [weak self] in
-            defer { self?.unpairDelivery = nil }
-            guard let self, let macKey = try? pending.key(),
-                  let link = try? await self.reach(pending.hosts, port: pending.port, pinning: macKey)
-            else { return }
-            defer { link.close() }
-            do {
-                try await link.send(key().seal(.unpair))
-                // The Mac closes the connection once it has removed this device; wait for that
-                // (briefly) so the frame isn't cut off by closing first.
-                try? await withDeadline(.seconds(5), closing: link) { _ = try await link.receive() }
-                guard self.pendingUnpair == pending else { return } // re-paired meanwhile
-                self.pendingUnpair = nil
-            } catch {
-                // Not sent: try again next time.
-            }
-        }
-    }
-
-    private func cancelPendingUnpair() {
-        unpairDelivery?.cancel()
-        unpairDelivery = nil
-        pendingUnpair = nil
+        if !told { pendingUnpair.record(mac) }
     }
 
     /// Drops the pairing (the Mac no longer honors it, or the user unpaired); the user pairs
@@ -330,53 +290,6 @@ public final class MacSession {
         }
     }
 
-    /// Wi‑Fi first (each advertised host name in turn), then Bluetooth LE.
-    private func reach(_ hosts: [String], port: UInt16, pinning macKey: P256.Signing.PublicKey) async throws -> any DeviceLink {
-        if let wifi = try? await reachWiFi(hosts, port: port, pinning: macKey) { return wifi }
-        try Task.checkCancellation()
-        let ble = BLELink(macKeyId: macKey.keyId)
-        // Generous: the first Bluetooth connection includes the OS pairing prompt.
-        let started = ContinuousClock.now
-        do {
-            try await withDeadline(.seconds(30), closing: ble) { try await ble.connect() }
-        } catch {
-            log.error("Bluetooth failed after \(ContinuousClock.now - started, privacy: .public): \(error, privacy: .public)")
-            throw error
-        }
-        log.info("Bluetooth connected in \(ContinuousClock.now - started, privacy: .public)")
-        return ble
-    }
-
-    private func reachWiFi(_ hosts: [String], port: UInt16, pinning macKey: P256.Signing.PublicKey) async throws -> WiFiLink {
-        var lastError: Error = URLError(.cannotFindHost)
-        for host in hosts {
-            let link = WiFiLink(pinnedKey: macKey)
-            let started = ContinuousClock.now
-            do {
-                // Generous enough for a cold first connection; an unreachable host usually fails fast.
-                try await withDeadline(.seconds(6), closing: link) { try await link.connect(host: host, port: port) }
-                log.info("Wi‑Fi \(host, privacy: .public) connected in \(ContinuousClock.now - started, privacy: .public)")
-                return link
-            } catch {
-                log.error("Wi‑Fi \(host, privacy: .public) failed after \(ContinuousClock.now - started, privacy: .public): \(error, privacy: .public)")
-                link.close()
-                lastError = error
-            }
-        }
-        throw lastError
-    }
-
-    /// Runs `operation`, closing `link` if it takes longer than `limit`; links fail
-    /// in-flight work on close, so this turns a hang into an error.
-    private func withDeadline(_ limit: Duration, closing link: any DeviceLink, _ operation: () async throws -> Void) async throws {
-        let timer = Task {
-            try await Task.sleep(for: limit)
-            link.close()
-        }
-        defer { timer.cancel() }
-        try await operation()
-    }
-
     // MARK: Messages
 
     /// Verifies a frame is from the pinned Mac, fresh and not replayed.
@@ -400,5 +313,38 @@ public final class MacSession {
             try? await Task.sleep(for: .milliseconds(200))
         }
         return false
+    }
+}
+
+/// Reconnect delays: 1 s after a session the Mac accepted (or the first try), then doubling up
+/// to `max`. A TLS connection the Mac then refuses doesn't count as accepted.
+struct ReconnectBackoff: Equatable {
+    static let initial = Duration.seconds(1)
+    let max: Duration
+    private(set) var delay = initial
+
+    init(max: Duration) { self.max = max }
+
+    /// The wait after a session ended; `accepted` starts the doubling over.
+    mutating func next(accepted: Bool) -> Duration {
+        if accepted { delay = Self.initial }
+        defer { delay = min(delay * 2, max) }
+        return delay
+    }
+}
+
+/// This device's key, loaded once on first use (shared by the session and pending-unpair delivery).
+@MainActor
+final class CachedDeviceKey {
+    private let load: @MainActor () throws -> DeviceKey
+    private var key: DeviceKey?
+
+    init(load: @escaping @MainActor () throws -> DeviceKey) { self.load = load }
+
+    func get() throws -> DeviceKey {
+        if let key { return key }
+        let loaded = try load()
+        key = loaded
+        return loaded
     }
 }
