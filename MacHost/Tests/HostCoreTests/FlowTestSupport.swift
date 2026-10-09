@@ -27,6 +27,11 @@ func flowTestURL(_ name: String = "flows.json") -> URL {
     FileManager.default.temporaryDirectory.appending(path: "wc-flows-\(UUID().uuidString)/\(name)")
 }
 
+/// Removes the scratch folder made by `flowTestURL`, including any `.corrupt`/`.unsupported` copies.
+func removeFlowTestDir(_ url: URL) {
+    try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+}
+
 extension FlowBuilder {
     /// trigger.approval → cond.risk(atMost low): yes → auto-allow, no → ask on watch.
     static func quietApprovals(name: String = "Quiet", priority: Int = 0) -> Flow {

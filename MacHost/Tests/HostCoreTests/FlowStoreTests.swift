@@ -6,13 +6,16 @@ import Testing
 @MainActor
 struct FlowStoreTests {
     @Test func missingFileMeansNoFlows() {
-        let store = FlowStore(url: flowTestURL())
+        let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
+        let store = FlowStore(url: url)
         #expect(store.flows.isEmpty)
         #expect(store.loadProblem == nil)
     }
 
     @Test func savedFlowsSurviveARestartAsDrafts() throws {
         let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
         let store = FlowStore(url: url)
         var flow = FlowBuilder.quietApprovals()
         flow.status = .enabled // a caller may not smuggle one in
@@ -26,13 +29,16 @@ struct FlowStoreTests {
 
     @Test func theFileIsPrivate() throws {
         let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
         try FlowStore(url: url).save(FlowBuilder.muteAll())
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         #expect((attrs[.posixPermissions] as? Int) == 0o600)
     }
 
     @Test func enablingChecksValidityAndRiskConfirmation() throws {
-        let store = FlowStore(url: flowTestURL())
+        let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
+        let store = FlowStore(url: url)
         let quiet = FlowBuilder.quietApprovals()
         try store.save(quiet)
         #expect(throws: FlowStore.EnableError.needsConfirmation(risky: [quiet.nodes[2].id])) {
@@ -51,7 +57,9 @@ struct FlowStoreTests {
     }
 
     @Test func aSafeFlowEnablesWithoutConfirmation() throws {
-        let store = FlowStore(url: flowTestURL())
+        let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
+        let store = FlowStore(url: url)
         let mute = FlowBuilder.muteAll()
         try store.save(mute)
         try store.enable(mute.id, confirmingRisk: false)
@@ -59,7 +67,9 @@ struct FlowStoreTests {
     }
 
     @Test func editingAnEnabledFlowReturnsItToDraft() throws {
-        let store = FlowStore(url: flowTestURL())
+        let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
+        let store = FlowStore(url: url)
         var mute = FlowBuilder.muteAll()
         try store.save(mute)
         try store.enable(mute.id, confirmingRisk: false)
@@ -70,7 +80,9 @@ struct FlowStoreTests {
     }
 
     @Test func enabledFlowsComeBackInPriorityOrderPerScope() throws {
-        let store = FlowStore(url: flowTestURL())
+        let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
+        let store = FlowStore(url: url)
         let late = FlowBuilder.muteAll(name: "B", priority: 5)
         let early = FlowBuilder.muteAll(name: "A", priority: 1)
         let approval = FlowBuilder.quietApprovals()
@@ -86,6 +98,7 @@ struct FlowStoreTests {
 
     @Test func deleteRemovesTheFlowFromDisk() throws {
         let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
         let store = FlowStore(url: url)
         let f = FlowBuilder.muteAll()
         try store.save(f)
@@ -95,6 +108,7 @@ struct FlowStoreTests {
 
     @Test func aCorruptFileIsSetAsideAndTheHostStartsEmpty() throws {
         let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("{not json".utf8).write(to: url)
         let store = FlowStore(url: url)
@@ -106,6 +120,7 @@ struct FlowStoreTests {
 
     @Test func aFileFromANewerOnAirIsKeptNotOverwritten() throws {
         let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"schemaVersion":99,"flows":[{"future":true}]}"#.utf8).write(to: url)
         let store = FlowStore(url: url)
@@ -116,6 +131,7 @@ struct FlowStoreTests {
 
     @Test func aFileWithAnUnknownNodeKindStillLoadsAndCannotBeEnabled() throws {
         let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
         let store = FlowStore(url: url)
         var b = FlowBuilder()
         b.add("trigger.approval"); b.add("future.kind")
@@ -128,6 +144,7 @@ struct FlowStoreTests {
 
     @Test func anUnknownScopeIsTreatedAsCorrupt() throws {
         let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let f = FlowBuilder.muteAll()
         let good = try JSONEncoder().encode(FileShapeProbe(schemaVersion: 1, flows: [f]))
@@ -137,6 +154,23 @@ struct FlowStoreTests {
         #expect(store.flows.isEmpty)
         #expect(store.loadProblem != nil)
         #expect(FileManager.default.fileExists(atPath: url.path + ".corrupt"))
+    }
+
+    @Test func anUnreadableFileBlocksSavesAndIsLeftUntouched() throws {
+        let url = flowTestURL()
+        defer { removeFlowTestDir(url) }
+        let first = FlowStore(url: url)
+        try first.save(FlowBuilder.muteAll())
+        let before = try Data(contentsOf: url)
+        // chmod 000 makes the file unreadable (and Data(contentsOf:) fails) without moving it.
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
+        let store = FlowStore(url: url)
+        #expect(store.flows.isEmpty)
+        #expect(store.loadProblem != nil)
+        #expect(throws: (any Error).self) { try store.save(FlowBuilder.muteAll()) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        #expect(try Data(contentsOf: url) == before)
     }
 }
 
