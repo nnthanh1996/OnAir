@@ -47,11 +47,7 @@ final class PhoneModel {
         self.defaults = defaults
         let session = MacSession(role: .phone, deviceName: { UIDevice.current.name }, defaults: defaults)
         self.session = session
-        voice = VoiceTurn(
-            send: { try await session.send($0) },
-            isPaired: { session.mac != nil },
-            waitUntilConnected: { await session.waitUntilConnected(timeout: $0) }
-        )
+        voice = VoiceTurn(session: session)
         cache = FeedCache.load(from: defaults)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-seedFeed") { cache = Self.seed }

@@ -83,11 +83,7 @@ final class WatchModel {
     init() {
         let session = MacSession(role: .watch, deviceName: { WKInterfaceDevice.current().name })
         self.session = session
-        voice = VoiceTurn(
-            send: { try await session.send($0) },
-            isPaired: { session.mac != nil },
-            waitUntilConnected: { await session.waitUntilConnected(timeout: $0) }
-        )
+        voice = VoiceTurn(session: session)
         session.onStatusChange = { [weak self] in self?.sessionChanged() }
         session.onSessionStart = { [weak self] in
             // The Mac is the source of truth: drop what we had (some may have closed while we

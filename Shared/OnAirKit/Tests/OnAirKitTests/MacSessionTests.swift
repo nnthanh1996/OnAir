@@ -20,6 +20,13 @@ struct MacSessionTests {
         #expect(s.status == .offline("Not connected"))
     }
 
+    @Test func voiceTurnOverAnUnpairedSessionSaysSo() async {
+        let s = MacSession(role: .watch, deviceName: { "Watch" }, defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let voice = VoiceTurn(session: s)
+        #expect(await voice.start("what's waiting") == .speak(VoiceLines.notPaired))
+        #expect(!voice.isActive)
+    }
+
     @Test func invalidPairingLinkIsReportedNotThrown() async {
         let s = MacSession(role: .phone, deviceName: { "iPhone" }, defaults: UserDefaults(suiteName: UUID().uuidString)!)
         await s.pair(with: URL(string: "https://example.com")!, apnsToken: nil)
