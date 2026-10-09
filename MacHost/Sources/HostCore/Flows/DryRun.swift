@@ -54,8 +54,13 @@ public enum DryRun {
     /// Replays `samples` through `flow` with the real engine and no stored state. Performs no
     /// action and reads nothing from disk.
     public static func run(_ flow: Flow, samples: [DryRunSample], catalog: Catalog = .v1) -> DryRunResult {
-        guard FlowValidator.validate(flow, catalog: catalog).isValid else {
-            return DryRunResult(rows: [], problem: "Fix the highlighted blocks first", matchedCount: 0)
+        let report = FlowValidator.validate(flow, catalog: catalog)
+        guard report.isValid else {
+            // Only point at the canvas when a block is actually highlighted there.
+            let problem = report.issues.contains { $0.node != nil }
+                ? "Fix the highlighted blocks first"
+                : report.issues.first?.message ?? "Fix the rule first"
+            return DryRunResult(rows: [], problem: problem, matchedCount: 0)
         }
         guard !samples.isEmpty else {
             return DryRunResult(rows: [], problem: "Nothing to try yet: no recent notifications", matchedCount: 0)

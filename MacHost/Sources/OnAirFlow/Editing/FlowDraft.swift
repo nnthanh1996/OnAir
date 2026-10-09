@@ -45,7 +45,8 @@ public struct FlowDraft: Equatable, Sendable {
 
     public mutating func moveNode(_ id: UUID, to point: CanvasPoint) {
         guard let i = flow.nodes.firstIndex(where: { $0.id == id }) else { return }
-        let at = CanvasGeometry.snapped(point)
+        // Never left or above the canvas origin, where a block could not be reached again.
+        let at = CanvasGeometry.snapped(CanvasPoint(x: max(0, point.x), y: max(0, point.y)))
         flow.nodes[i].x = at.x
         flow.nodes[i].y = at.y
     }

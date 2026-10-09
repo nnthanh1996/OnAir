@@ -19,6 +19,9 @@ struct FlowEditorView: View {
                 Label("Saved. This rule is off until you turn it on.", systemImage: "checkmark.circle.fill")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            ForEach(Array(model.draft.report.issues.filter { $0.node == nil }.enumerated()), id: \.offset) { _, issue in
+                Label(issue.message, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+            }
             if let error = model.saveError {
                 Label(error, systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(.red)
             }

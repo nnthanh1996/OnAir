@@ -67,6 +67,14 @@ struct FlowDraftTests {
         #expect((d.flow.node(id)?.x, d.flow.node(id)?.y) == (340, 120))
     }
 
+    @Test func moveNodeKeepsBlocksOnTheCanvas() throws {
+        var d = blankApproval()
+        let idOpt = d.addNode("action.askOnWatch", at: CanvasPoint(x: 240, y: 40))
+        let id = try #require(idOpt)
+        d.moveNode(id, to: CanvasPoint(x: -75, y: -300))
+        #expect((d.flow.node(id)?.x, d.flow.node(id)?.y) == (0, 0))
+    }
+
     @Test func theTriggerCannotBeRemoved() {
         var d = blankApproval()
         let trigger = d.flow.nodes[0].id

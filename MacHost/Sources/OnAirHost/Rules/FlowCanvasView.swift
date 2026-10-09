@@ -135,6 +135,7 @@ struct NodeCardView: View {
                 if CanvasGeometry.acceptsInput(kind) {
                     Circle().fill(.white).frame(width: 10, height: 10)
                         .offset(x: -5, y: CanvasGeometry.nodeHeight / 2 - 5)
+                        .accessibilityLabel("Input of \(kind.title)")
                 }
                 ForEach(kind.ports, id: \.self) { port in
                     if let at = CanvasGeometry.outputAnchor(of: node, port: port, kind: kind) {
@@ -158,6 +159,9 @@ struct NodeCardView: View {
         .padding(4)
         .contentShape(Rectangle())
         .offset(x: CanvasGeometry.nodeWidth - (kind.ports.count > 1 ? 30 : 11) , y: at.y - node.y - 11)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("“\(port)” output of \(kind.title)")
+        .accessibilityHint("Drag to another block to connect")
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
                 .onChanged { value in

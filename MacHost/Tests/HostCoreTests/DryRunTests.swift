@@ -79,6 +79,20 @@ struct DryRunTests {
         #expect(result.problem == "Fix the highlighted blocks first")
     }
 
+    @Test func aFlowLevelIssueIsNamedInsteadOfPointingAtTheCanvas() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval")
+        let c1 = b.add("cond.risk", ["atMost": .choice("low")])
+        let c2 = b.add("cond.time", ["from": .int(1), "to": .int(2)])
+        b.link(t, to: c1); b.link(c1, "yes", to: c2); b.link(c2, "yes", to: c1)
+        let flow = b.flow(scope: .approval)
+        let issues = FlowValidator.validate(flow).issues
+        #expect(issues == [.cycle])
+        let result = DryRun.run(flow, samples: DryRunSample.approvalWhatIfs(app: nil, catalog: .v1))
+        #expect(result.rows.isEmpty)
+        #expect(result.problem == "The rule loops back on itself")
+    }
+
     @Test func noSamplesIsAProblemNotAZeroResult() {
         let result = DryRun.run(muteMail(), samples: [])
         #expect(result.rows.isEmpty)

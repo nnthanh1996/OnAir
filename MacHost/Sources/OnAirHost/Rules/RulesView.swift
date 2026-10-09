@@ -6,12 +6,14 @@ import SwiftUI
 struct RulesView: View {
     let host: Host
     @State private var list: FlowListModel
-    @State private var editor: FlowEditorModel?
+    /// Owned by the main window's state so an open editor outlives a pane switch.
+    @Binding var editor: FlowEditorModel?
     @State private var confirming: (id: UUID, summary: FlowListModel.RiskSummary)?
     @State private var message: String?
 
-    init(host: Host) {
+    init(host: Host, editor: Binding<FlowEditorModel?>) {
         self.host = host
+        _editor = editor
         _list = State(initialValue: FlowListModel(store: host.flowStore))
     }
 
@@ -96,19 +98,23 @@ struct RulesView: View {
                 Spacer()
                 if row.status == .enabled {
                     Button { message = list.move(row.id, up: true) } label: { Image(systemName: "chevron.up") }
+                        .accessibilityLabel("Move \(row.name) up")
                         .disabled(!list.canMove(row.id, up: true))
                     Button { message = list.move(row.id, up: false) } label: { Image(systemName: "chevron.down") }
+                        .accessibilityLabel("Move \(row.name) down")
                         .disabled(!list.canMove(row.id, up: false))
                 }
                 Toggle("On", isOn: Binding(
                     get: { row.status == .enabled },
                     set: { on in on ? enable(row.id, confirmingRisk: false) : (message = list.disable(row.id)) }))
                     .toggleStyle(.switch).labelsHidden()
+                    .accessibilityLabel("Turn on \(row.name)")
                 Button("Edit") { edit(row.id) }.buttonStyle(.glass)
                 Menu {
                     Button("Delete", role: .destructive) { message = list.delete(row.id) }
                 } label: { Image(systemName: "ellipsis") }
                     .menuIndicator(.hidden)
+                    .accessibilityLabel("More for \(row.name)")
             }
             .buttonStyle(.borderless)
         }
