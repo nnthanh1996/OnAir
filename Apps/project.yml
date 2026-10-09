@@ -96,6 +96,8 @@ targets:
     dependencies:
       - package: MacHost
         product: HostCore
+      - package: MacHost
+        product: OnAirFlow
       - package: OnAirKit
     settings:
       base:

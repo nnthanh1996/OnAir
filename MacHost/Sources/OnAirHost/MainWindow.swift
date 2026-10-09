@@ -137,7 +137,7 @@ struct MainWindow: View {
         case .approvals: ApprovalsView(host: host)
         case .devices: DevicesView(host: host)
         case .activity: ActivityView(host: host)
-        case .rules: Text("Rules")
+        case .rules: RulesView(host: host)
         case .preferences: PreferencesView(host: host)
         }
     }
