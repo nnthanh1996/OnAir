@@ -294,6 +294,30 @@ struct FeedEngineTests {
         #expect(off.modelStatus == "Model unavailable")
         let (none, _, _) = engine(smart: true, model: nil)
         #expect(none.modelStatus == "Model unavailable")
+        #expect(!none.isModelAvailable)
+    }
+
+    /// A model whose availability changes at runtime (say, its download finishes).
+    final class FlippingModel: RankingModel, @unchecked Sendable {
+        private let lock = NSLock()
+        private var available = false
+        var isAvailable: Bool {
+            get { lock.withLock { available } }
+            set { lock.withLock { available = newValue } }
+        }
+        func adjust(_ batch: [ModelInput], examples: [Learner.Event]) async throws -> [ModelOutput] { [] }
+    }
+
+    @Test func modelAvailabilityFollowsTheModelAndAgreesWithStatus() {
+        let model = FlippingModel()
+        let (e, s, _) = engine(smart: true, model: model)
+        #expect(!e.isModelAvailable && e.modelStatus == "Model unavailable")
+        model.isAvailable = true
+        #expect(e.isModelAvailable && e.modelStatus == "Using Apple on-device model")
+        s.smartRankingEnabled = false
+        #expect(e.isModelAvailable && e.modelStatus == "Rules only") // availability ignores the toggle
+        model.isAvailable = false
+        #expect(!e.isModelAvailable)
     }
 
     // MARK: - Poller
