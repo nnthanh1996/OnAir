@@ -11,11 +11,16 @@ enum ClaudeSetup {
         let description: String
     }
 
-    /// The hook command: this very executable, so it works without `onair` being on PATH.
-    static var command: String {
-        let path = URL(filePath: CommandLine.arguments[0], relativeTo: URL.currentDirectory()).standardizedFileURL.path
-        return "\"\(path)\" claude-hook"
+    /// The absolute path of this very executable, so the hooks work without `onair` on PATH. The
+    /// kernel-reported path is right even when argv[0] is a bare `onair` found through PATH.
+    static var executablePath: String {
+        let env = ProcessInfo.processInfo.environment
+        return Bundle.main.executableURL?.standardizedFileURL.path
+            ?? ExecutableLocator.resolve(argv0: CommandLine.arguments[0], cwd: FileManager.default.currentDirectoryPath, path: env["PATH"])
+            ?? URL(filePath: CommandLine.arguments[0], relativeTo: URL.currentDirectory()).standardizedFileURL.path
     }
+
+    static var command: String { ExecutableLocator.hookCommand(executable: executablePath) }
 
     static func run(confirmed: Bool) throws {
         var settings: [String: Any] = [:]
@@ -52,7 +57,7 @@ enum ClaudeSetup {
 
     /// `claude mcp add --scope user onair -- <onair> mcp`, after showing it.
     static func registerMCP(confirmed: Bool) throws {
-        let exe = command.replacingOccurrences(of: " claude-hook", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        let exe = executablePath
         let args = ["mcp", "add", "--scope", "user", "onair", "--", exe, "mcp"]
         print("This runs: claude \(args.joined(separator: " "))")
         if !confirmed {

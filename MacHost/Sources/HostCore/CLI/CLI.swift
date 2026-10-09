@@ -191,3 +191,26 @@ public enum ClaudeSettingsMerge {
         return (settings, added)
     }
 }
+
+/// Finds the absolute path of the running `onair`, for the hook command written to Claude's settings.
+public enum ExecutableLocator {
+    /// Resolves `argv0` the way a shell would have: a name with a slash is relative to `cwd`; a bare
+    /// name (`onair`, launched through PATH) is looked up in the `path` directories. Nil if a bare
+    /// name isn't found there.
+    public static func resolve(argv0: String, cwd: String, path: String?,
+                               isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> String? {
+        func absolute(_ p: String) -> String {
+            URL(filePath: p, relativeTo: URL(filePath: cwd, directoryHint: .isDirectory)).standardizedFileURL.path
+        }
+        if argv0.contains("/") { return absolute(argv0) }
+        guard let path else { return nil }
+        for dir in path.split(separator: ":", omittingEmptySubsequences: false) {
+            let candidate = absolute((dir.isEmpty ? "." : String(dir)) + "/" + argv0)
+            if isExecutable(candidate) { return candidate }
+        }
+        return nil
+    }
+
+    /// The hook command for Claude Code's settings: the executable, quoted, then `claude-hook`.
+    public static func hookCommand(executable: String) -> String { "\"\(executable)\" claude-hook" }
+}

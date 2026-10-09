@@ -157,3 +157,28 @@ import OnAirKit
         #expect((hooks["Notification"] as? [[String: Any]])?.count == 1)
     }
 }
+
+@Suite struct ExecutableLocatorTests {
+    @Test func bareNameIsFoundOnPathNotInCwd() {
+        let found = ExecutableLocator.resolve(argv0: "onair", cwd: "/work/project", path: "/usr/bin:/opt/bin") { $0 == "/opt/bin/onair" }
+        #expect(found == "/opt/bin/onair")
+    }
+
+    @Test func bareNameNotOnPathIsNil() {
+        #expect(ExecutableLocator.resolve(argv0: "onair", cwd: "/work", path: "/usr/bin", isExecutable: { _ in false }) == nil)
+        #expect(ExecutableLocator.resolve(argv0: "onair", cwd: "/work", path: nil, isExecutable: { _ in true }) == nil)
+    }
+
+    @Test func relativePathsResolveAgainstCwd() {
+        #expect(ExecutableLocator.resolve(argv0: "./build/onair", cwd: "/work/project", path: nil) == "/work/project/build/onair")
+        #expect(ExecutableLocator.resolve(argv0: "../bin/onair", cwd: "/work/project", path: nil) == "/work/bin/onair")
+    }
+
+    @Test func absolutePathIsKept() {
+        #expect(ExecutableLocator.resolve(argv0: "/usr/local/bin/onair", cwd: "/elsewhere", path: nil) == "/usr/local/bin/onair")
+    }
+
+    @Test func hookCommandQuotesTheExecutable() {
+        #expect(ExecutableLocator.hookCommand(executable: "/a b/onair") == "\"/a b/onair\" claude-hook")
+    }
+}
