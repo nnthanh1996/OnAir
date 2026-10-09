@@ -1,8 +1,8 @@
 import Foundation
+import HostCore
 
 /// `onair setup-claude`: adds OnAir's hooks to Claude Code's user settings.
 enum ClaudeSetup {
-    static let events = ["UserPromptSubmit", "Stop", "Notification"]
     /// `ONAIR_CLAUDE_SETTINGS` points the setup at another file (used to test it safely).
     static let settingsURL = ProcessInfo.processInfo.environment["ONAIR_CLAUDE_SETTINGS"].map { URL(filePath: $0) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude/settings.json")
@@ -25,23 +25,12 @@ enum ClaudeSetup {
             }
             settings = parsed
         }
-        var hooks = settings["hooks"] as? [String: Any] ?? [:]
-        var added: [String] = []
-        for event in events {
-            var groups = hooks[event] as? [[String: Any]] ?? []
-            let present = groups.contains { group in
-                (group["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String)?.hasSuffix(" claude-hook") == true }
-            }
-            if present { continue }
-            groups.append(["hooks": [["type": "command", "command": command]]])
-            hooks[event] = groups
-            added.append(event)
-        }
+        let (merged, added) = ClaudeSettingsMerge.adding(command: command, to: settings)
         guard !added.isEmpty else {
             print("Claude Code is already set up: the OnAir hooks are in \(settingsURL.path).")
             return
         }
-        settings["hooks"] = hooks
+        settings = merged
 
         print("This adds hooks to \(settingsURL.path):")
         for event in added { print("  \(event) → \(command)") }
