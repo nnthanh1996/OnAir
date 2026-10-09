@@ -28,6 +28,10 @@ final class Host {
     }
     /// Feedback from the phone (important / not important), kept on disk.
     let learner = Learner(file: Host.learnerFile)
+    /// The user's rule flows; only enabled ones run.
+    let flowStore = FlowStore(url: Host.flowsFile)
+    @ObservationIgnored private(set) lazy var flowRunner = FlowRunner(
+        store: flowStore, states: FlowStateStore(url: Host.flowStateFile))
     /// Ranked activity for the phone. Built in `init`; it publishes through the router once
     /// that exists (after the Keychain unlock), and sends nothing before.
     @ObservationIgnored private(set) lazy var feed = FeedEngine(
@@ -84,6 +88,10 @@ final class Host {
     init() {
         // The feed runs from launch, independent of pairing and the Keychain; it publishes
         // through the router only once that exists.
+        feed.flowRunner = flowRunner
+        let gate = ApprovalFlowGate(runner: flowRunner)
+        hub.interceptor = { gate.decide($0) }
+        problems.set(.flows, flowStore.loadProblem)
         feed.start(hub: hub, activity: activity)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: .main) { [weak self] _ in
@@ -161,6 +169,8 @@ final class Host {
     }
 
     static let learnerFile = URL.applicationSupportDirectory.appending(path: "OnAir/feedback.json")
+    static let flowsFile = URL.applicationSupportDirectory.appending(path: "OnAir/flows.json")
+    static let flowStateFile = URL.applicationSupportDirectory.appending(path: "OnAir/flow-state.json")
 
     func revoke(_ device: Device) {
         do {

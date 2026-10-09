@@ -27,6 +27,15 @@ struct ProblemLogTests {
         #expect(log.messages == ["port moved"])
     }
 
+    @Test func flowsLineShowsOnceAndClears() {
+        var log = ProblemLog()
+        log.set(.flows, "x")
+        log.set(.flows, "x")
+        #expect(log.messages == ["x"])
+        log.set(.flows, nil)
+        #expect(log.messages.isEmpty)
+    }
+
     @Test func mergedAppendsOthersSkippingNilsAndRepeats() {
         var log = ProblemLog()
         log.set(.wifi, "a")

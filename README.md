@@ -16,6 +16,13 @@ feed of what is waiting.
 | `Apps/project.yml` | XcodeGen spec for all three apps. The generated `Apps/OnAir.xcodeproj` is not committed. | `cd Apps && xcodegen` |
 | `docs/superpowers` | Design specs and implementation plans. | |
 
+## Rule flows
+
+The Mac runs the user's rule flows from `flows.json` in Application Support (a private file, mode 0600).
+Draft flows never run; a flow runs only after it is enabled on the Mac. The engine is the `OnAirFlow`
+library. A flow can auto-allow an approval only when its risk is not high; high-risk questions
+always go to the watch. A `flows.json` that can't be read is set aside and shown in the menu bar problems.
+
 ## Build and test
 
 - `cd Shared/OnAirKit && swift test`
