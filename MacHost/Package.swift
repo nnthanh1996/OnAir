@@ -8,6 +8,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [
         .library(name: "HostCore", targets: ["HostCore"]),
+        .library(name: "OnAirFlow", targets: ["OnAirFlow"]),
         .executable(name: "onair", targets: ["onair"]),
     ],
     dependencies: [
@@ -16,13 +17,16 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-certificates.git", from: "1.9.0"),
     ],
     targets: [
+        // Flow model, node registry, validator and the pure engine. Foundation only, no UI.
+        .target(name: "OnAirFlow"),
         // Everything testable: PromptHub, the local socket protocol, server and client.
         .target(name: "HostCore", dependencies: [
-            "OnAirKit",
+            "OnAirKit", "OnAirFlow",
             .product(name: "X509", package: "swift-certificates"),
         ]),
         // `onair ask …` — lives here to share the socket protocol types with the host.
         .executableTarget(name: "onair", dependencies: ["HostCore", "OnAirKit"]),
-        .testTarget(name: "HostCoreTests", dependencies: ["HostCore", "OnAirKit"]),
+        .testTarget(name: "HostCoreTests", dependencies: ["HostCore", "OnAirKit", "OnAirFlow"]),
+        .testTarget(name: "OnAirFlowTests", dependencies: ["OnAirFlow"]),
     ]
 )
