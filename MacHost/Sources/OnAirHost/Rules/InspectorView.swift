@@ -1,6 +1,8 @@
 import HostCore
 import OnAirFlow
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The settings form for the selected block, generated from its kind's schema.
 struct InspectorView: View {
@@ -27,9 +29,6 @@ struct InspectorView: View {
                     if kind.category != .trigger {
                         Button("Delete block", role: .destructive) { model.removeSelected() }.buttonStyle(.glass)
                     }
-                } else {
-                    Text("Select a block to edit it.").foregroundStyle(.secondary)
-                    Text("Drag from a block's dot to another block to connect them.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(14)
@@ -48,6 +47,10 @@ struct InspectorView: View {
                     get: { node.string(field.name) ?? "" },
                     set: { model.setParam(node.id, field.name, $0.isEmpty ? nil : .string($0)) }))
                     .textFieldStyle(.roundedBorder)
+                if field.name == "app" {
+                    Button("Choose app…") { if let name = Self.pickAppName() { model.setParam(node.id, field.name, .string(name)) } }
+                        .buttonStyle(.glass)
+                }
             case .number(let range):
                 Stepper(value: Binding(
                     get: { node.int(field.name) ?? range?.lowerBound ?? 0 },
@@ -78,6 +81,19 @@ struct InspectorView: View {
                 durationRow(node, field)
             }
         }
+    }
+
+    /// Asks for an application and returns the name notifications are labelled with.
+    private static func pickAppName() -> String? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(filePath: "/Applications")
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        let info = Bundle(url: url)?.infoDictionary
+        return (info?["CFBundleDisplayName"] as? String) ?? (info?["CFBundleName"] as? String)
+            ?? url.deletingPathExtension().lastPathComponent
     }
 
     /// Minutes in the UI, seconds in the flow. An optional duration has a switch to turn it on.

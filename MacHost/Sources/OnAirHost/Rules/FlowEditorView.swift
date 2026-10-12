@@ -28,8 +28,11 @@ struct FlowEditorView: View {
             HStack(alignment: .top, spacing: 10) {
                 palette.frame(width: 190)
                 FlowCanvasView(model: model).skyGlass(in: .rect(cornerRadius: 22))
-                InspectorView(model: model).frame(width: 250)
+                if model.selection.flatMap({ model.flow.node($0) }) != nil {
+                    InspectorView(model: model).frame(width: 250).transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
+            .animation(.smooth(duration: 0.2), value: model.selection)
             DryRunPanel(model: model)
         }
         .padding(14)

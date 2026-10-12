@@ -50,8 +50,8 @@ public final class FlowEditorModel {
     // MARK: blocks
 
     @discardableResult
-    public func addNode(_ kindID: String) -> UUID? {
-        guard let id = draft.addNode(kindID, at: CanvasGeometry.freeSpot(in: draft.flow)) else { return nil }
+    public func addNode(_ kindID: String, at point: CanvasPoint? = nil) -> UUID? {
+        guard let id = draft.addNode(kindID, at: point ?? CanvasGeometry.freeSpot(in: draft.flow)) else { return nil }
         selection = id
         edited()
         return id

@@ -23,6 +23,10 @@ struct FlowCanvasView: View {
             .coordinateSpace(name: Self.space)
             .contentShape(Rectangle())
             .onTapGesture { model.selection = nil }
+            .dropDestination(for: String.self) { kinds, location in
+                guard let kind = kinds.first else { return false }
+                return model.addNode(kind, at: CanvasPoint(x: location.x, y: location.y)) != nil
+            }
         }
         .focusable()
         .onDeleteCommand { model.removeSelected() }
