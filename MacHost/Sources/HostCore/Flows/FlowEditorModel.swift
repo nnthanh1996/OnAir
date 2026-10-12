@@ -14,7 +14,14 @@ public final class FlowEditorModel {
     }
 
     public private(set) var draft: FlowDraft
-    public var selection: UUID?
+    public var selection: UUID? {
+        didSet { if selection != nil, selectedLink != nil { selectedLink = nil } }
+    }
+    /// The link whose picker is open, by `Link.id`. Mutually exclusive with `selection`.
+    public var selectedLink: String? {
+        didSet { if selectedLink != nil, selection != nil { selection = nil } }
+    }
+    public var links: FlowLinks { draft.links }
     public private(set) var pending: PendingConnection?
     public private(set) var isDirty = false
     /// The rule was on when opened; saving will turn it off until it is enabled again.
@@ -65,6 +72,7 @@ public final class FlowEditorModel {
 
     @discardableResult
     public func removeSelected() -> Bool {
+        if let link = selectedLink { return removeLink(link) }
         guard let id = selection, draft.removeNode(id) else { return false }
         selection = nil
         edited()
@@ -92,14 +100,32 @@ public final class FlowEditorModel {
         pending?.tip = point
     }
 
-    /// Finishes the drag. True when a wire was made; dropping anywhere else changes nothing.
+    /// Finishes the drag. True when a link or wire was made; dropping anywhere else changes nothing.
+    /// From a place, a drop on a state links to it, and a drop on empty canvas makes a new state
+    /// there and links to that. From a rule card's port it makes a wire, as before.
     @discardableResult
     public func endConnection(at point: CanvasPoint) -> Bool {
         guard let wire = pending else { return false }
         pending = nil
-        guard let target = CanvasGeometry.inputNode(at: point, in: draft.flow, catalog: draft.catalog, excluding: wire.from),
-              draft.connect(from: wire.from, port: wire.port, to: target)
-        else { return false }
+        let target = CanvasGeometry.inputNode(at: point, in: draft.flow, catalog: draft.catalog, excluding: wire.from)
+        guard draft.isPlace(wire.from), wire.port == "next" else {
+            guard let target, draft.connect(from: wire.from, port: wire.port, to: target) else { return false }
+            edited()
+            return true
+        }
+        var end = target
+        if end == nil, CanvasGeometry.isEmpty(at: point, in: draft.flow) {
+            let corner = CanvasPoint(x: point.x - CanvasGeometry.nodeWidth / 2, y: point.y - CanvasGeometry.nodeHeight / 2)
+            end = draft.addNode(KindID.state, at: CanvasPoint(x: max(0, corner.x), y: max(0, corner.y)))
+            if let end { draft.setParam(end, "name", .string("New state")) }
+        }
+        guard let end else { return false }
+        if draft.flow.node(end).flatMap({ draft.catalog[$0.kind] })?.category == .state {
+            guard draft.addLink(from: wire.from, to: end) else { return false }
+            selectedLink = Link(from: wire.from, port: "next", to: end, rule: nil).id
+        } else if !draft.connect(from: wire.from, port: wire.port, to: end) {
+            return false
+        }
         edited()
         return true
     }
@@ -107,6 +133,30 @@ public final class FlowEditorModel {
     public func disconnect(from node: UUID, port: String) {
         draft.disconnect(from: node, port: port)
         edited()
+    }
+
+    @discardableResult
+    public func setRule(_ linkID: String, kind: String) -> UUID? {
+        guard let id = draft.setRule(linkID, kind: kind) else { return nil }
+        edited()
+        return id
+    }
+
+    @discardableResult
+    public func setTimer(_ linkID: String, seconds: Double = 300) -> Bool {
+        guard draft.setTimer(linkID, seconds: seconds) else { return false }
+        edited()
+        return true
+    }
+
+    public func clearRule(_ linkID: String) { if draft.clearRule(linkID) { edited() } }
+
+    @discardableResult
+    public func removeLink(_ linkID: String) -> Bool {
+        guard draft.removeLink(linkID) else { return false }
+        if selectedLink == linkID { selectedLink = nil }
+        edited()
+        return true
     }
 
     // MARK: save and dry run

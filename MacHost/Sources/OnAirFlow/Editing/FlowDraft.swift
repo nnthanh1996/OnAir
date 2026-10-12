@@ -4,7 +4,7 @@ import Foundation
 /// most one edge per port, exactly one trigger), so the validator only has to report what the
 /// user still has to fill in. Pure value type: the editor model owns the undo-free state.
 public struct FlowDraft: Equatable, Sendable {
-    public private(set) var flow: Flow
+    public internal(set) var flow: Flow
     public let catalog: Catalog
 
     public init(flow: Flow, catalog: Catalog = .v1) {
@@ -33,14 +33,20 @@ public struct FlowDraft: Equatable, Sendable {
         if kind.category == .trigger, flow.nodes.contains(where: { catalog[$0.kind]?.category == .trigger }) {
             return nil
         }
-        var params: [String: Param] = [:]
-        for spec in kind.params where spec.required {
-            if let value = Inspector.defaultValue(for: spec) { params[spec.name] = value }
-        }
+        let params = Self.defaultParams(for: kind)
         let at = CanvasGeometry.snapped(point)
         let node = Node(kind: kindID, params: params, x: at.x, y: at.y)
         flow.nodes.append(node)
         return node.id
+    }
+
+    /// The required settings that have a sensible starting value.
+    static func defaultParams(for kind: NodeKind) -> [String: Param] {
+        var params: [String: Param] = [:]
+        for spec in kind.params where spec.required {
+            if let value = Inspector.defaultValue(for: spec) { params[spec.name] = value }
+        }
+        return params
     }
 
     public mutating func moveNode(_ id: UUID, to point: CanvasPoint) {
@@ -56,6 +62,7 @@ public struct FlowDraft: Equatable, Sendable {
     @discardableResult
     public mutating func removeNode(_ id: UUID) -> Bool {
         guard let node = flow.node(id), catalog[node.kind]?.category != .trigger else { return false }
+        dropLinks(touching: id)
         flow.nodes.removeAll { $0.id == id }
         flow.edges.removeAll { $0.from == id || $0.to == id }
         return true

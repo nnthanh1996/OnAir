@@ -35,3 +35,18 @@ public enum Palette {
         }
     }
 }
+
+/// The text on a link's chip.
+public enum LinkCaption {
+    public static func text(for link: Link, in flow: Flow, catalog: Catalog) -> String {
+        if let rule = link.rule, let kind = catalog[rule.kind] {
+            let values = Inspector.valueText(for: rule, kind: kind)
+            let body = values.isEmpty ? kind.title : "\(kind.title) \(values)"
+            return kind.category == .condition ? "IF \(body)" : body
+        }
+        if link.port == "timeout", let after = flow.node(link.from)?.duration("after") {
+            return "Time passed · " + (after >= 60 ? "\(Int(after / 60)) min" : "\(Int(after)) s")
+        }
+        return "Choose…"
+    }
+}

@@ -85,7 +85,7 @@ struct FlowEditorModelTests {
         #expect(m.flow.edges == [Edge(from: trigger, port: "next", to: ask)])
     }
 
-    @Test func droppingOnNothingLeavesTheOldWireAlone() throws {
+    @Test func droppingOnABlockThatCannotTakeItLeavesTheOldWireAlone() throws {
         let (m, _, url) = make(); defer { removeFlowTestDir(url) }
         let trigger = m.flow.nodes[0].id
         let ask = try #require(m.addNode("action.askOnWatch"))
@@ -95,7 +95,7 @@ struct FlowEditorModelTests {
         let wired = m.flow.edges
 
         m.beginConnection(from: trigger, port: "next", at: CanvasPoint(x: 216, y: 70))
-        let dropped = m.endConnection(at: CanvasPoint(x: 2000, y: 2000))
+        let dropped = m.endConnection(at: CanvasPoint(x: 60, y: 60)) // over the trigger: empty canvas would make a state
         #expect(!dropped)
         #expect(m.pending == nil)
         #expect(m.flow.edges == wired)
@@ -226,5 +226,68 @@ struct FlowEditorModelTests {
         let (m, _, url) = make(); defer { removeFlowTestDir(url) }
         let app = try #require(m.addNode("cond.app"))
         #expect(m.issues(for: app).contains(.missingParam(node: app, name: "app")))
+    }
+
+    // MARK: links
+
+    @Test func draggingFromAPlaceOntoAStateMakesASelectedLink() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        let state = try #require(m.addNode(KindID.state, at: CanvasPoint(x: 400, y: 100)))
+        let trigger = m.flow.nodes[0].id
+        m.beginConnection(from: trigger, port: "next", at: CanvasPoint(x: 220, y: 70))
+        #expect(m.endConnection(at: CanvasPoint(x: 450, y: 120)))
+        #expect(m.links.links.count == 1)
+        #expect(m.selectedLink == m.links.links[0].id) // the picker opens on it
+        #expect(m.links.links[0].to == state)
+        #expect(m.isDirty)
+    }
+
+    @Test func droppingOnEmptyCanvasCreatesANamedState() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        let trigger = m.flow.nodes[0].id
+        m.beginConnection(from: trigger, port: "next", at: CanvasPoint(x: 220, y: 70))
+        #expect(m.endConnection(at: CanvasPoint(x: 600, y: 300)))
+        #expect(m.flow.nodes.count == 2)
+        let made = try #require(m.flow.nodes.last)
+        #expect(made.kind == KindID.state)
+        #expect(made.string("name") == "New state")
+        #expect(m.draft.report.isValid)
+    }
+
+    @Test func droppingOnTheTriggerCreatesNothing() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        let trigger = m.flow.nodes[0].id
+        _ = try #require(m.addNode(KindID.state, at: CanvasPoint(x: 400, y: 100)))
+        m.beginConnection(from: m.flow.nodes[1].id, port: "next", at: CanvasPoint(x: 600, y: 130))
+        #expect(!m.endConnection(at: CanvasPoint(x: 60, y: 60))) // over the trigger
+        #expect(m.flow.nodes.count == 2)
+        _ = trigger
+    }
+
+    @Test func pickingARuleEditsTheSelectedLinkAndDeleteRemovesIt() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        _ = try #require(m.addNode(KindID.state, at: CanvasPoint(x: 400, y: 100)))
+        m.beginConnection(from: m.flow.nodes[0].id, port: "next", at: CanvasPoint(x: 220, y: 70))
+        m.endConnection(at: CanvasPoint(x: 450, y: 120))
+        let id = try #require(m.selectedLink)
+        let rule = try #require(m.setRule(id, kind: "cond.risk"))
+        #expect(m.links.links[0].rule?.id == rule)
+        #expect(m.removeSelected())
+        #expect(m.links.links.isEmpty)
+        #expect(m.selectedLink == nil)
+    }
+
+    @Test func selectingABlockDeselectsTheLink() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        let s = try #require(m.addNode(KindID.state, at: CanvasPoint(x: 400, y: 100)))
+        m.selectedLink = "x"
+        m.selection = s
+        #expect(m.selectedLink == nil)
+    }
+
+    @Test func legacyPortWiresStillConnectCards() throws {
+        let (m, _, url) = make(FlowBuilder.quietApprovals()); defer { removeFlowTestDir(url) }
+        let cond = try #require(m.flow.nodes.first { $0.kind == "cond.risk" })
+        #expect(m.links.cards.contains { $0.id == cond.id }) // branching shape stays a card
     }
 }

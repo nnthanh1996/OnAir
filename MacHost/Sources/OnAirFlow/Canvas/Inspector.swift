@@ -63,6 +63,16 @@ public enum Inspector {
         }.joined(separator: " · ")
     }
 
+    /// "Claude code": just the values, for a link chip. Empty when the block has no settings.
+    public static func valueText(for node: Node, kind: NodeKind) -> String {
+        kind.params.compactMap { spec in
+            node.params[spec.name].map { value in
+                if case .choice(let c) = value { return label(c) }
+                return format(value)
+            }
+        }.joined(separator: " ")
+    }
+
     /// "Set urgency · Level: urgent": an action as the dry run and the enable sheet show it.
     public static func describe(_ action: ActionInvocation, catalog: Catalog) -> String {
         guard let kind = catalog[action.kind] else { return action.kind }
@@ -70,7 +80,7 @@ public enum Inspector {
         return detail.isEmpty ? kind.title : "\(kind.title) · \(detail)"
     }
 
-    private static func format(_ value: Param) -> String {
+    static func format(_ value: Param) -> String {
         switch value {
         case .string(let s), .choice(let s): s
         case .int(let i): "\(i)"
