@@ -11,6 +11,8 @@ public enum AuthoringFailure: Error, Equatable, Sendable {
     case unknownSetting(block: String, name: String)
     case badSetting(block: String, name: String, expected: String)
     case unknownBlock(String)
+    /// A link pointed at the start; nothing can lead into it.
+    case linkIntoStart
     /// The validator's findings, in plain words.
     case invalid([String])
 }
@@ -21,15 +23,23 @@ extension AuthoringFailure: LocalizedError {
         case .emptyRequest: "Describe the rule first."
         case .noBlocks: "That didn't describe anything a rule can do. Try naming a condition or an action."
         case .blankBlockName: "A block had no name."
-        case .duplicateBlock(let key): "Two blocks were both called “\(key)”."
-        case .unknownKind(let block, let kind): "Block “\(block)” used “\(kind)”, which rules can't do."
-        case .triggerBlock(let block): "Block “\(block)” tried to add a trigger; a rule already has exactly one."
-        case .unknownSetting(let block, let name): "Block “\(block)” has no setting called “\(name)”."
-        case .badSetting(let block, let name, let expected): "Block “\(block)”: “\(name)” should be \(expected)."
-        case .unknownBlock(let key): "A link pointed at “\(key)”, which isn't a block."
-        case .invalid(let messages): "The rule didn't hold together: " + messages.joined(separator: ". ")
+        case .duplicateBlock(let key): "Two blocks were both called “\(clip(key))”."
+        case .unknownKind(let block, let kind): "Block “\(clip(block))” used “\(clip(kind))”, which rules can't do."
+        case .triggerBlock(let block): "Block “\(clip(block))” tried to add a trigger; a rule already has exactly one."
+        case .unknownSetting(let block, let name): "Block “\(clip(block))” has no setting called “\(clip(name))”."
+        case .badSetting(let block, let name, let expected):
+            "Block “\(clip(block))”: “\(clip(name))” should be \(expected)."
+        case .unknownBlock(let key): "A link pointed at “\(clip(key))”, which isn't a block."
+        case .linkIntoStart: "Nothing can lead into the start."
+        case .invalid(let messages): "The rule didn't hold together: " + clip(messages.joined(separator: ". "), limit: 160)
         }
     }
+}
+
+/// Model-chosen text in a message: whitespace runs become one space, trimmed, capped.
+private func clip(_ text: String, limit: Int = 24) -> String {
+    let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
 }
 
 /// A rule as a model writes it: blocks with short names, settings as text, links between names.
@@ -106,6 +116,7 @@ public struct FlowSpec: Equatable, Sendable {
         for link in links {
             guard let from = ids[link.from.trimmed] else { throw AuthoringFailure.unknownBlock(link.from) }
             guard let to = ids[link.to.trimmed] else { throw AuthoringFailure.unknownBlock(link.to) }
+            guard link.to.trimmed != Self.startKey else { throw AuthoringFailure.linkIntoStart }
             let port = link.port.trimmed.lowercased()
             edges.append(Edge(from: from, port: port.isEmpty ? "next" : port, to: to))
         }
@@ -122,7 +133,7 @@ public struct FlowSpec: Equatable, Sendable {
     }
 
     static func cleanName(_ name: String) -> String {
-        let trimmed = name.trimmed
+        let trimmed = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return trimmed.isEmpty ? "AI rule" : String(trimmed.prefix(maxNameLength))
     }
 

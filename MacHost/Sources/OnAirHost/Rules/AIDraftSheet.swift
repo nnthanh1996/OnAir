@@ -58,7 +58,10 @@ struct AIDraftSheet: View {
                 }
                 Spacer()
                 Button("Cancel") { running?.cancel(); onClose() }.keyboardShortcut(.cancelAction)
-                Button("Create") { running = Task { await model.generate() } }
+                Button("Create") {
+                    guard running == nil else { return }
+                    running = Task { await model.generate(); running = nil }
+                }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.canGenerate)

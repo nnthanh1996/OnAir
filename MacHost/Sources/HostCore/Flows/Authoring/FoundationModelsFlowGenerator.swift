@@ -36,6 +36,7 @@ public struct FoundationModelsFlowGenerator: FlowGenerator {
 /// built from another catalog is still checked against that catalog by `FlowSpec.build`.
 @Generable
 struct GeneratedRule {
+    // The literal "start" below is FlowSpec.startKey; keep them in step.
     @Guide(description: "A short name for the rule, a few words")
     var name: String
 

@@ -142,6 +142,29 @@ import Testing
         #expect(AuthoringFailure.invalid(["One", "Two"]).errorDescription?.contains("One. Two") == true)
     }
 
+    @Test func aLinkBackIntoTheStartIsRejected() {
+        let s = spec(blocks: [block("a", "action.mute")], links: [link("start", "a"), link("a", "start")])
+        let failure = Result { try s.build() }.failure as? AuthoringFailure
+        #expect(failure == .linkIntoStart)
+        #expect(failure?.errorDescription == "Nothing can lead into the start.")
+    }
+
+    @Test func modelChosenTextIsFlattenedAndCappedInMessages() {
+        let key = "a\n" + String(repeating: "x ", count: 100)
+        let s = spec(blocks: [block("a", "action.mute")], links: [link("start", key)])
+        let text = (Result { try s.build() }.failure as? AuthoringFailure)?.errorDescription ?? ""
+        #expect(!text.contains("\n"))
+        #expect(text.count < 80)
+        let long = AuthoringFailure.invalid([String(repeating: "word\n", count: 100)]).errorDescription ?? ""
+        #expect(!long.contains("\n"))
+        #expect(long.count < 220)
+    }
+
+    @Test func nameWhitespaceCollapsesBeforeTheCap() throws {
+        let s = spec(blocks: [block("a", "action.mute")], links: [link("start", "a")], name: "Quiet\n\n  Slack\t now")
+        #expect(try s.build().name == "Quiet Slack now")
+    }
+
     // MARK: layout
 
     @Test func layoutPutsEachStepInItsOwnColumnAndSiblingsInRows() throws {
@@ -157,4 +180,8 @@ import Testing
         #expect(flow.nodes.allSatisfy { $0.x.truncatingRemainder(dividingBy: CanvasGeometry.grid) == 0
             && $0.y.truncatingRemainder(dividingBy: CanvasGeometry.grid) == 0 })
     }
+}
+
+private extension Result {
+    var failure: Failure? { if case .failure(let error) = self { error } else { nil } }
 }

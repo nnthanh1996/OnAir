@@ -19,6 +19,12 @@ import Testing
         #expect(text.contains("start"))
     }
 
+    @Test func theStartKeyComesFromFlowSpec() {
+        let text = FlowPrompt.instructions()
+        #expect(text.contains("\"\(FlowSpec.startKey)\""))
+        #expect(text.contains("state.any"))
+    }
+
     @Test func eachScopeListsOnlyItsOwnKinds() throws {
         let text = FlowPrompt.instructions()
         let approvals = try #require(text.range(of: "Approval rules"))

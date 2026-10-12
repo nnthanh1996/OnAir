@@ -20,7 +20,7 @@ public enum FlowPrompt {
     public static func instructions(catalog: Catalog = .v1) -> String {
         """
         You draw rules for OnAir, an app that handles notifications and approval requests. A rule is a \
-        small flow chart. It starts at a block called "start". Every other block is one of the kinds \
+        small flow chart. It starts at a block called "\(FlowSpec.startKey)". Every other block is one of the kinds \
         listed below. Conditions have outputs (usually yes and no); each output links to at most one \
         next block. Actions end a path.
 
@@ -33,11 +33,12 @@ public enum FlowPrompt {
 
         How to answer:
         - Give the rule a short name.
-        - Give each block a short unique key such as a, b, c. Never use the key "start" for a block.
+        - Give each block a short unique key such as a, b, c. Never use the key "\(FlowSpec.startKey)" for a block.
         - Write every setting as text: a whole number as digits, a list as words separated by commas, \
         a duration as a number of seconds.
-        - Link "start" to the first block. Link each output you use to the next block. Leave an output \
+        - Link "\(FlowSpec.startKey)" to the first block. Link each output you use to the next block. Leave an output \
         unlinked to stop there.
+        - Nothing may link into the "Any state" block (state.any) or into "\(FlowSpec.startKey)".
         - Use only what the user asked for. Never add blocks that act without asking unless the user \
         clearly asked for them.
         - If nothing in the list fits the request, return no blocks.
