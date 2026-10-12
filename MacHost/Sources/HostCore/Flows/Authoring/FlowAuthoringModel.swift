@@ -41,6 +41,8 @@ public final class FlowAuthoringModel {
     @ObservationIgnored private let store: FlowStore
     @ObservationIgnored private let generator: any FlowGenerator
     @ObservationIgnored private let catalog: Catalog
+    /// Bumped by reset() and each generate(); a run whose number is stale must not save or touch phase.
+    @ObservationIgnored private var generation = 0
 
     public init(store: FlowStore, generator: any FlowGenerator, catalog: Catalog = .v1) {
         self.store = store
@@ -57,18 +59,23 @@ public final class FlowAuthoringModel {
     /// Runs the generator. Cancelling the calling task leaves nothing saved.
     public func generate() async {
         guard canGenerate, let request = FlowPrompt.cleaned(prompt) else { return }
+        generation += 1
+        let mine = generation
         phase = .generating
         do {
             let flow = try await generator.generate(prompt: request, catalog: catalog)
+            guard mine == generation else { return }
             try Task.checkCancellation()
             phase = accept(flow)
         } catch {
+            guard mine == generation else { return }
             phase = Task.isCancelled ? .idle : .failed(Self.message(for: error))
         }
     }
 
     /// Back to an empty prompt, for closing the sheet.
     public func reset() {
+        generation += 1
         phase = .idle
         prompt = ""
     }

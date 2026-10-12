@@ -231,4 +231,47 @@ private struct FakeGenerator: FlowGenerator {
         #expect(model.phase == .failed("Couldn't save the rule"))
         #expect(store.flows.isEmpty)
     }
+
+    @Test func resetDuringGenerationDiscardsTheLateResult() async throws {
+        let generator = FakeGenerator { _ in
+            try? await Task.sleep(for: .milliseconds(100))
+            return FlowBuilder.muteAll()
+        }
+        let (model, store, url) = make(generator)
+        defer { removeFlowTestDir(url) }
+        model.prompt = "mute"
+        let running = Task { await model.generate() }
+        try await Task.sleep(for: .milliseconds(20))
+        model.reset()
+        await running.value
+        #expect(store.flows.isEmpty)
+        #expect(model.phase == .idle)
+    }
+
+    @Test func aNewGenerateAfterResetWinsOverTheStaleOne() async throws {
+        let generator = FakeGenerator { prompt in
+            if prompt == "first" { try? await Task.sleep(for: .milliseconds(150)) }
+            return FlowBuilder.muteAll(name: prompt)
+        }
+        let (model, store, url) = make(generator)
+        defer { removeFlowTestDir(url) }
+        model.prompt = "first"
+        let stale = Task { await model.generate() }
+        try await Task.sleep(for: .milliseconds(20))
+        model.reset()
+        model.prompt = "second"
+        await model.generate()
+        await stale.value
+        guard case .review = model.phase else { Issue.record("expected review, got \(model.phase)"); return }
+        #expect(store.flows.count == 1)
+        #expect(store.flows[0].name == "second")
+    }
+
+    @Test func anUnavailableErrorShowsItsReason() async throws {
+        let (model, _, url) = make(FakeGenerator { _ in throw FlowGeneratorUnavailable("Model is still downloading") })
+        defer { removeFlowTestDir(url) }
+        model.prompt = "mute"
+        await model.generate()
+        #expect(model.phase == .failed("Model is still downloading"))
+    }
 }
