@@ -145,4 +145,17 @@ struct FeedFlowTests {
         #expect(e.flowRunner?.states.entry(for: "n0") == nil)
         #expect(e.flowRunner?.states.entry(for: "n1") != nil)
     }
+
+    @Test func recentSamplesAreTheCurrentItemsNewestFirstAndLimited() async throws {
+        let (e, url) = try engine(flows: [])
+        defer { removeFlowTestDir(url) }
+        await e.ingest([mail("a"), mail("b"), mail("c")])
+
+        let all = e.recentSamples()
+        #expect(all.count == 3)
+        #expect(all.allSatisfy { $0.event.scope == .feed && $0.event.app == "Mail" })
+        #expect(all[0].label == "Mail · Hi")
+        #expect(e.recentSamples(limit: 2).count == 2)
+        #expect(Set(all.map(\.id)) == ["a", "b", "c"])
+    }
 }

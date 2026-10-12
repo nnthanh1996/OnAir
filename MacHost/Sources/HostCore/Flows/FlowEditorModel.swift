@@ -1,0 +1,146 @@
+import Foundation
+import Observation
+import OnAirFlow
+
+/// The state behind one open rule in the editor. Edits go to a `FlowDraft`; only `save` touches
+/// the store, and the store always keeps a draft.
+@MainActor @Observable
+public final class FlowEditorModel {
+    /// A wire being dragged: from an output port to wherever the pointer is.
+    public struct PendingConnection: Equatable {
+        public let from: UUID
+        public let port: String
+        public var tip: CanvasPoint
+    }
+
+    public private(set) var draft: FlowDraft
+    public var selection: UUID?
+    public private(set) var pending: PendingConnection?
+    public private(set) var isDirty = false
+    /// The rule was on when opened; saving will turn it off until it is enabled again.
+    public private(set) var willDisableOnSave: Bool
+    /// The last save turned an enabled rule off.
+    public private(set) var returnedToDraft = false
+    public private(set) var saveError: String?
+    public private(set) var dryRun: DryRunResult?
+    /// Which dry-run row is highlighted on the canvas.
+    public var selectedSample: String?
+    /// Optional app name for approval what-ifs.
+    public var whatIfApp = ""
+
+    @ObservationIgnored private let store: FlowStore
+    @ObservationIgnored private let feedSamples: () -> [DryRunSample]
+
+    public init(flow: Flow, store: FlowStore, feedSamples: @escaping () -> [DryRunSample], catalog: Catalog = .v1) {
+        self.draft = FlowDraft(flow: flow, catalog: catalog)
+        self.store = store
+        self.feedSamples = feedSamples
+        self.willDisableOnSave = flow.status == .enabled
+    }
+
+    public var flow: Flow { draft.flow }
+
+    /// The blocks the selected dry-run row passed through.
+    public var highlight: Set<UUID> {
+        dryRun?.rows.first { $0.id == selectedSample }?.visited ?? []
+    }
+
+    public func issues(for node: UUID) -> [FlowIssue] { draft.issues(for: node) }
+
+    // MARK: blocks
+
+    @discardableResult
+    public func addNode(_ kindID: String) -> UUID? {
+        guard let id = draft.addNode(kindID, at: CanvasGeometry.freeSpot(in: draft.flow)) else { return nil }
+        selection = id
+        edited()
+        return id
+    }
+
+    /// Position only: it does not change what the rule does, so a dry run stays valid.
+    public func moveNode(_ id: UUID, to point: CanvasPoint) {
+        draft.moveNode(id, to: point)
+        isDirty = true
+    }
+
+    @discardableResult
+    public func removeSelected() -> Bool {
+        guard let id = selection, draft.removeNode(id) else { return false }
+        selection = nil
+        edited()
+        return true
+    }
+
+    public func setParam(_ node: UUID, _ name: String, _ value: Param?) {
+        draft.setParam(node, name, value)
+        edited()
+    }
+
+    public func rename(_ name: String) {
+        draft.rename(name)
+        isDirty = true
+        saveError = nil
+    }
+
+    // MARK: wires
+
+    public func beginConnection(from node: UUID, port: String, at point: CanvasPoint) {
+        pending = PendingConnection(from: node, port: port, tip: point)
+    }
+
+    public func dragConnection(to point: CanvasPoint) {
+        pending?.tip = point
+    }
+
+    /// Finishes the drag. True when a wire was made; dropping anywhere else changes nothing.
+    @discardableResult
+    public func endConnection(at point: CanvasPoint) -> Bool {
+        guard let wire = pending else { return false }
+        pending = nil
+        guard let target = CanvasGeometry.inputNode(at: point, in: draft.flow, catalog: draft.catalog, excluding: wire.from),
+              draft.connect(from: wire.from, port: wire.port, to: target)
+        else { return false }
+        edited()
+        return true
+    }
+
+    public func disconnect(from node: UUID, port: String) {
+        draft.disconnect(from: node, port: port)
+        edited()
+    }
+
+    // MARK: save and dry run
+
+    /// Stores the rule as a draft. Incomplete rules save fine; they just cannot be enabled.
+    @discardableResult
+    public func save() -> Bool {
+        do {
+            try store.save(draft.flow)
+            isDirty = false
+            saveError = nil
+            if willDisableOnSave { returnedToDraft = true; willDisableOnSave = false }
+            return true
+        } catch {
+            saveError = "Couldn't save the rule"
+            return false
+        }
+    }
+
+    public func runDryRun() {
+        let app = whatIfApp.trimmingCharacters(in: .whitespacesAndNewlines)
+        let samples = draft.flow.scope == .feed
+            ? feedSamples()
+            : DryRunSample.approvalWhatIfs(app: app.isEmpty ? nil : app, catalog: draft.catalog)
+        let result = DryRun.run(draft.flow, samples: samples, catalog: draft.catalog)
+        dryRun = result
+        selectedSample = result.rows.first { $0.matched }?.id ?? result.rows.first?.id
+    }
+
+    /// Something that changes what the rule does: an old dry run no longer describes it.
+    private func edited() {
+        isDirty = true
+        dryRun = nil
+        selectedSample = nil
+        saveError = nil
+    }
+}

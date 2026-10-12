@@ -172,6 +172,46 @@ struct FlowStoreTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         #expect(try Data(contentsOf: url) == before)
     }
+
+    @Test func setPrioritiesNumbersFlowsInTheGivenOrder() throws {
+        let url = flowTestURL(); defer { removeFlowTestDir(url) }
+        let store = FlowStore(url: url)
+        let a = FlowBuilder.muteAll(name: "A", priority: 5), b = FlowBuilder.muteAll(name: "B", priority: 5)
+        try store.save(a); try store.save(b)
+        try store.enable(a.id, confirmingRisk: false); try store.enable(b.id, confirmingRisk: false)
+
+        try store.setPriorities([b.id, a.id])
+
+        #expect(store.enabled(.feed).map(\.name) == ["B", "A"])
+        #expect(store.flows.first { $0.id == b.id }?.priority == 0)
+        #expect(store.flows.first { $0.id == a.id }?.priority == 1)
+    }
+
+    @Test func setPrioritiesKeepsStatusIgnoresUnknownIdsAndTouchesOnlyListedFlows() throws {
+        let url = flowTestURL(); defer { removeFlowTestDir(url) }
+        let store = FlowStore(url: url)
+        let a = FlowBuilder.muteAll(name: "A"), other = FlowBuilder.quietApprovals(name: "Other", priority: 9)
+        try store.save(a); try store.save(other)
+        try store.enable(a.id, confirmingRisk: false)
+
+        try store.setPriorities([UUID(), a.id])
+
+        #expect(store.flows.first { $0.id == a.id }?.status == .enabled)
+        #expect(store.flows.first { $0.id == a.id }?.priority == 1)
+        #expect(store.flows.first { $0.id == other.id }?.priority == 9)
+    }
+
+    @Test func setPrioritiesSurvivesAReload() throws {
+        let url = flowTestURL(); defer { removeFlowTestDir(url) }
+        let store = FlowStore(url: url)
+        let a = FlowBuilder.muteAll(name: "A"), b = FlowBuilder.muteAll(name: "B")
+        try store.save(a); try store.save(b)
+        try store.setPriorities([b.id, a.id])
+
+        let reloaded = FlowStore(url: url)
+        #expect(reloaded.flows.first { $0.id == b.id }?.priority == 0)
+        #expect(reloaded.flows.first { $0.id == a.id }?.priority == 1)
+    }
 }
 
 private struct FileShapeProbe: Codable { var schemaVersion: Int; var flows: [Flow] }

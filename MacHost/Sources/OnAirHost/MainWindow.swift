@@ -7,6 +7,9 @@ import SwiftUI
 @MainActor @Observable
 final class MainWindowState {
     var pane: MainWindow.Pane? = .approvals
+    /// The rule open in the editor. Kept here, not in the Rules pane, so unsaved edits survive
+    /// switching to another pane and back.
+    var rulesEditor: FlowEditorModel?
 }
 
 /// Flips the Dock icon with the main window: a regular app while it's open, back to the menu
@@ -137,6 +140,7 @@ struct MainWindow: View {
         case .approvals: ApprovalsView(host: host)
         case .devices: DevicesView(host: host)
         case .activity: ActivityView(host: host)
+        case .rules: RulesView(host: host, editor: $state.rulesEditor)
         case .preferences: PreferencesView(host: host)
         }
     }
