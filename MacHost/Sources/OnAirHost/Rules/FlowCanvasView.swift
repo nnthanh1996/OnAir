@@ -2,34 +2,67 @@ import HostCore
 import OnAirFlow
 import SwiftUI
 
+/// A block being dragged: where it is shown, kept in the view until the drag ends.
+struct NodeDrag: Equatable {
+    let id: UUID
+    var translation: CGSize
+}
+
 /// The scrollable drawing area. Block positions are canvas points; the named "canvas" space is
 /// shared by every gesture so a wire dragged from a port lands where the pointer is.
+///
+/// Places (the trigger and states) are joined by links that carry their rule on a chip. Rule nodes
+/// that do not fit a link (older and AI-made flows) stay cards joined by port wires.
 struct FlowCanvasView: View {
     @Bindable var model: FlowEditorModel
     private static let space = "canvas"
+    /// The block being dragged. The model hears about it once, on release.
+    @State private var drag: NodeDrag?
 
     var body: some View {
+        let projection = model.links
         ScrollView([.horizontal, .vertical]) {
             ZStack(alignment: .topLeading) {
                 grid
-                // A port has at most one wire, so start block and port name a wire.
-                ForEach(model.flow.edges, id: \.wireID) { edge in edgeShape(edge) }
+                ForEach(projection.wires, id: \.wireID) { edge in edgeShape(edge) }
+                ForEach(projection.links) { link in
+                    LinkView(model: model, link: link, shown: shown)
+                }
                 pendingShape
-                ForEach(model.flow.nodes) { node in
-                    NodeCardView(model: model, node: node, space: Self.space)
+                ForEach(projection.cards) { node in
+                    NodeCardView(model: model, node: shown(node), space: Self.space,
+                                 onDrag: { drag = NodeDrag(id: node.id, translation: $0) },
+                                 onDrop: { t in
+                                     drag = nil
+                                     if let n = model.flow.node(node.id) {
+                                         model.moveNode(node.id, to: CanvasPoint(x: n.x + t.width, y: n.y + t.height))
+                                     }
+                                 })
                 }
             }
             .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
             .coordinateSpace(name: Self.space)
             .contentShape(Rectangle())
-            .onTapGesture { model.selection = nil }
-            .dropDestination(for: String.self) { kinds, location in
-                guard let kind = kinds.first else { return false }
-                return model.addNode(kind, at: CanvasPoint(x: location.x, y: location.y)) != nil
-            }
+            .onTapGesture { model.selection = nil; model.selectedLink = nil }
         }
         .focusable()
         .onDeleteCommand { model.removeSelected() }
+    }
+
+    /// `node` where it is drawn: moved by the drag while it is the one being dragged.
+    private func shown(_ node: Node) -> Node {
+        guard let drag, drag.id == node.id else { return node }
+        var moved = node
+        moved.x += drag.translation.width
+        moved.y += drag.translation.height
+        return moved
+    }
+
+    /// Where a wire leaves `node`: a place has one handle mid-right, a card one per port.
+    private func start(of node: Node, port: String) -> CanvasPoint? {
+        if model.draft.isPlace(node.id) { return CanvasGeometry.linkStart(of: node) }
+        guard let kind = model.draft.catalog[node.kind] else { return nil }
+        return CanvasGeometry.outputAnchor(of: node, port: port, kind: kind)
     }
 
     private var canvasSize: CGSize {
@@ -54,9 +87,8 @@ struct FlowCanvasView: View {
 
     @ViewBuilder
     private func edgeShape(_ edge: OnAirFlow.Edge) -> some View {
-        if let from = model.flow.node(edge.from), let to = model.flow.node(edge.to),
-           let kind = model.draft.catalog[from.kind],
-           let start = CanvasGeometry.outputAnchor(of: from, port: edge.port, kind: kind) {
+        if let from = model.flow.node(edge.from).map(shown), let to = model.flow.node(edge.to).map(shown),
+           let start = start(of: from, port: edge.port) {
             let curve = CanvasGeometry.curve(from: start, to: CanvasGeometry.inputAnchor(of: to))
             let lit = model.highlight.contains(from.id) && model.highlight.contains(to.id)
             WireShape(curve: curve)
@@ -67,8 +99,8 @@ struct FlowCanvasView: View {
 
     @ViewBuilder
     private var pendingShape: some View {
-        if let wire = model.pending, let from = model.flow.node(wire.from), let kind = model.draft.catalog[from.kind],
-           let start = CanvasGeometry.outputAnchor(of: from, port: wire.port, kind: kind) {
+        if let wire = model.pending, let from = model.flow.node(wire.from).map(shown),
+           let start = start(of: from, port: wire.port) {
             WireShape(curve: CanvasGeometry.curve(from: start, to: wire.tip))
                 .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [6, 5]))
                 .allowsHitTesting(false)
@@ -77,7 +109,33 @@ struct FlowCanvasView: View {
 }
 
 extension OnAirFlow.Edge {
-    var wireID: String { "\(from.uuidString)/\(port)" }
+    /// Fan-out lets a port repeat, so the target is part of a wire's identity.
+    var wireID: String { "\(from.uuidString)/\(port)/\(to.uuidString)" }
+}
+
+/// A link between two places: a curve, dashed until it has a rule, with its chip at the middle.
+private struct LinkView: View {
+    @Bindable var model: FlowEditorModel
+    let link: OnAirFlow.Link
+    let shown: (Node) -> Node
+
+    var body: some View {
+        if let from = model.flow.node(link.from).map(shown), let to = model.flow.node(link.to).map(shown) {
+            let curve = CanvasGeometry.curve(from: CanvasGeometry.linkStart(of: from), to: CanvasGeometry.inputAnchor(of: to))
+            let mid = CanvasGeometry.midpoint(of: curve)
+            let lit = model.highlight.contains(from.id) && model.highlight.contains(to.id)
+                && (link.rule.map { model.highlight.contains($0.id) } ?? true)
+            let open = link.rule == nil && link.port != "timeout"
+            ZStack(alignment: .topLeading) {
+                WireShape(curve: curve)
+                    .stroke(lit ? Color.accentColor : Color.white.opacity(0.7),
+                            style: StrokeStyle(lineWidth: lit ? 3 : 2, lineCap: .round, dash: open ? [6, 5] : []))
+                    .allowsHitTesting(false)
+                LinkChipView(model: model, link: link)
+                    .position(x: mid.x, y: mid.y)
+            }
+        }
+    }
 }
 
 struct WireShape: Shape {
@@ -92,12 +150,14 @@ struct WireShape: Shape {
     }
 }
 
-/// One block: title and settings summary, an input dot on the left and an output port per exit.
+/// One block: title and settings summary, an input dot on the left, and on the right either one
+/// link handle (a place) or an output port per exit (a rule card).
 struct NodeCardView: View {
     @Bindable var model: FlowEditorModel
     let node: Node
     let space: String
-    @State private var dragStart: CGPoint?
+    let onDrag: (CGSize) -> Void
+    let onDrop: (CGSize) -> Void
 
     var body: some View {
         let kind = model.draft.catalog[node.kind]
@@ -125,14 +185,12 @@ struct NodeCardView: View {
                 }
             }
             .gesture(
-                DragGesture(minimumDistance: 2, coordinateSpace: .named(space))
-                    .onChanged { value in
-                        let start = dragStart ?? CGPoint(x: node.x, y: node.y)
-                        dragStart = start
-                        model.selection = node.id
-                        model.moveNode(node.id, to: CanvasPoint(x: start.x + value.translation.width, y: start.y + value.translation.height))
+                DragGesture(minimumDistance: 4, coordinateSpace: .named(space))
+                    .onChanged {
+                        if model.selection != node.id { model.selection = node.id }
+                        onDrag($0.translation)
                     }
-                    .onEnded { _ in dragStart = nil })
+                    .onEnded { onDrop($0.translation) })
             .onTapGesture { model.selection = node.id }
 
             if let kind {
@@ -141,14 +199,42 @@ struct NodeCardView: View {
                         .offset(x: -5, y: CanvasGeometry.nodeHeight / 2 - 5)
                         .accessibilityLabel("Input of \(kind.title)")
                 }
-                ForEach(kind.ports, id: \.self) { port in
-                    if let at = CanvasGeometry.outputAnchor(of: node, port: port, kind: kind) {
-                        portHandle(port: port, kind: kind, at: at)
+                if model.draft.isPlace(node.id) {
+                    linkHandle(kind: kind)
+                } else {
+                    ForEach(kind.ports, id: \.self) { port in
+                        if let at = CanvasGeometry.outputAnchor(of: node, port: port, kind: kind) {
+                            portHandle(port: port, kind: kind, at: at)
+                        }
                     }
                 }
             }
         }
         .offset(x: node.x, y: node.y)
+    }
+
+    /// A place has one handle, mid-right: drag it to another block to link the two.
+    private func linkHandle(kind: NodeKind) -> some View {
+        Circle().fill(.white).overlay(Circle().strokeBorder(kind.tint.color, lineWidth: 2)).frame(width: 16, height: 16)
+            .padding(4)
+            .contentShape(Rectangle())
+            .offset(x: CanvasGeometry.nodeWidth - 12, y: CanvasGeometry.nodeHeight / 2 - 12)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Drag to another block to link")
+            .gesture(connectionDrag(port: "next"))
+    }
+
+    private func connectionDrag(port: String) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
+            .onChanged { value in
+                if model.pending == nil {
+                    model.beginConnection(from: node.id, port: port, at: CanvasPoint(x: value.location.x, y: value.location.y))
+                }
+                model.dragConnection(to: CanvasPoint(x: value.location.x, y: value.location.y))
+            }
+            .onEnded { value in
+                model.endConnection(at: CanvasPoint(x: value.location.x, y: value.location.y))
+            }
     }
 
     /// Ports sit just outside the right edge and carry their own drag, so dragging a port draws a
@@ -166,16 +252,6 @@ struct NodeCardView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("“\(port)” output of \(kind.title)")
         .accessibilityHint("Drag to another block to connect")
-        .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
-                .onChanged { value in
-                    if model.pending == nil {
-                        model.beginConnection(from: node.id, port: port, at: CanvasPoint(x: value.location.x, y: value.location.y))
-                    }
-                    model.dragConnection(to: CanvasPoint(x: value.location.x, y: value.location.y))
-                }
-                .onEnded { value in
-                    model.endConnection(at: CanvasPoint(x: value.location.x, y: value.location.y))
-                })
+        .gesture(connectionDrag(port: port))
     }
 }

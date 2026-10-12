@@ -303,6 +303,33 @@ struct FlowEditorModelTests {
         #expect(m.selectedLink == nil)
     }
 
+    @Test func aDropOverAHiddenRuleNodeStillMakesANewState() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        _ = try #require(m.addNode(KindID.state, at: CanvasPoint(x: 400, y: 100)))
+        m.beginConnection(from: m.flow.nodes[0].id, port: "next", at: CanvasPoint(x: 220, y: 70))
+        m.endConnection(at: CanvasPoint(x: 450, y: 120))
+        let linkID = try #require(m.selectedLink)
+        let ruleID = try #require(m.setRule(linkID, kind: "cond.risk"))
+        let rule = try #require(m.flow.node(ruleID))
+        #expect(!m.links.cards.contains { $0.id == ruleID }) // collapsed into the link, not drawn
+        m.beginConnection(from: m.flow.nodes[0].id, port: "next", at: CanvasPoint(x: 220, y: 70))
+        #expect(m.endConnection(at: CanvasPoint(x: rule.x + 5, y: rule.y + 5)))
+        #expect(m.flow.nodes.last?.string("name") == "New state")
+    }
+
+    @Test func cachedLinksAndReportFollowEveryEdit() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        #expect(m.links == m.draft.links && m.report == m.draft.report)
+        let s = try #require(m.addNode(KindID.state, at: CanvasPoint(x: 400, y: 100)))
+        m.beginConnection(from: m.flow.nodes[0].id, port: "next", at: CanvasPoint(x: 220, y: 70))
+        m.endConnection(at: CanvasPoint(x: 450, y: 120))
+        let linkID = try #require(m.selectedLink)
+        m.setRule(linkID, kind: "cond.app")
+        m.moveNode(s, to: CanvasPoint(x: 600, y: 300))
+        #expect(m.links == m.draft.links && m.report == m.draft.report)
+        #expect(!m.report.issues.isEmpty) // the app condition has no app yet
+    }
+
     @Test func legacyPortWiresStillConnectCards() throws {
         let (m, _, url) = make(FlowBuilder.quietApprovals()); defer { removeFlowTestDir(url) }
         let cond = try #require(m.flow.nodes.first { $0.kind == "cond.risk" })

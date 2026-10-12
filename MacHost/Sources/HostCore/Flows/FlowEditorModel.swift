@@ -13,7 +13,9 @@ public final class FlowEditorModel {
         public var tip: CanvasPoint
     }
 
-    public private(set) var draft: FlowDraft
+    public private(set) var draft: FlowDraft {
+        didSet { links = draft.links; report = draft.report }
+    }
     public var selection: UUID? {
         didSet { if selection != nil, selectedLink != nil { selectedLink = nil } }
     }
@@ -21,7 +23,10 @@ public final class FlowEditorModel {
     public var selectedLink: String? {
         didSet { if selectedLink != nil, selection != nil { selection = nil } }
     }
-    public var links: FlowLinks { draft.links }
+    /// The link projection and the validation report, refreshed once per edit rather than on
+    /// every read, so redrawing the canvas (e.g. while a block is dragged) does no validation.
+    public private(set) var links: FlowLinks
+    public private(set) var report: ValidationReport
     public private(set) var pending: PendingConnection?
     public private(set) var isDirty = false
     /// The rule was on when opened; saving will turn it off until it is enabled again.
@@ -39,7 +44,10 @@ public final class FlowEditorModel {
     @ObservationIgnored private let feedSamples: () -> [DryRunSample]
 
     public init(flow: Flow, store: FlowStore, feedSamples: @escaping () -> [DryRunSample], catalog: Catalog = .v1) {
-        self.draft = FlowDraft(flow: flow, catalog: catalog)
+        let draft = FlowDraft(flow: flow, catalog: catalog)
+        self.draft = draft
+        self.links = draft.links
+        self.report = draft.report
         self.store = store
         self.feedSamples = feedSamples
         self.willDisableOnSave = flow.status == .enabled
@@ -52,7 +60,7 @@ public final class FlowEditorModel {
         dryRun?.rows.first { $0.id == selectedSample }?.visited ?? []
     }
 
-    public func issues(for node: UUID) -> [FlowIssue] { draft.issues(for: node) }
+    public func issues(for node: UUID) -> [FlowIssue] { report.issues.filter { $0.node == node } }
 
     // MARK: blocks
 
@@ -111,14 +119,17 @@ public final class FlowEditorModel {
     public func endConnection(at point: CanvasPoint) -> Bool {
         guard let wire = pending else { return false }
         pending = nil
-        let target = CanvasGeometry.inputNode(at: point, in: draft.flow, catalog: draft.catalog, excluding: wire.from)
+        // Rule nodes collapsed into a link are not drawn, so only the cards can be hit.
+        var visible = draft.flow
+        visible.nodes = links.cards
+        let target = CanvasGeometry.inputNode(at: point, in: visible, catalog: draft.catalog, excluding: wire.from)
         guard draft.isPlace(wire.from) else {
             guard let target, draft.connect(from: wire.from, port: wire.port, to: target) else { return false }
             edited()
             return true
         }
         var end = target
-        if end == nil, CanvasGeometry.isEmpty(at: point, in: draft.flow) {
+        if end == nil, CanvasGeometry.isEmpty(at: point, in: visible) {
             let corner = CanvasPoint(x: point.x - CanvasGeometry.nodeWidth / 2, y: point.y - CanvasGeometry.nodeHeight / 2)
             end = draft.addNode(KindID.state, at: CanvasPoint(x: max(0, corner.x), y: max(0, corner.y)))
             if let end { draft.setParam(end, "name", .string("New state")) }

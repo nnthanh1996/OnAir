@@ -19,7 +19,7 @@ struct FlowEditorView: View {
                 Label("Saved. This rule is off until you turn it on.", systemImage: "checkmark.circle.fill")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            ForEach(Array(model.draft.report.issues.filter { $0.node == nil }.enumerated()), id: \.offset) { _, issue in
+            ForEach(Array(model.report.issues.filter { $0.node == nil }.enumerated()), id: \.offset) { _, issue in
                 Label(issue.message, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
             }
             if let error = model.saveError {
@@ -28,7 +28,8 @@ struct FlowEditorView: View {
             HStack(alignment: .top, spacing: 10) {
                 palette.frame(width: 190)
                 FlowCanvasView(model: model).skyGlass(in: .rect(cornerRadius: 22))
-                if model.selection.flatMap({ model.flow.node($0) }) != nil {
+                // Only cards have an inspector: a rule on a link is edited in the link's picker.
+                if model.links.cards.contains(where: { $0.id == model.selection }) {
                     InspectorView(model: model).frame(width: 250).transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
@@ -62,7 +63,10 @@ struct FlowEditorView: View {
     private var palette: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(Palette.sections(for: model.flow.scope, catalog: model.draft.catalog), id: \.title) { section in
+                // Places only: the trigger comes with the rule, and conditions and actions are
+                // picked on a link.
+                ForEach(Palette.sections(for: model.flow.scope, catalog: model.draft.catalog)
+                    .filter { $0.category == .state }, id: \.title) { section in
                     SectionTitle(section.title)
                     ForEach(section.kinds, id: \.id) { kind in
                         Button { model.addNode(kind.id) } label: {
@@ -78,6 +82,8 @@ struct FlowEditorView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                Text("Drag from the dot on a block to another block to link them. Click the link to pick a condition or action.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             .padding(12)
         }
