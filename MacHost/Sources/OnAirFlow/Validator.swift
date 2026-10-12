@@ -60,7 +60,7 @@ public enum FlowValidator {
             if let kind = catalog[from.kind], !kind.ports.contains(edge.port) {
                 issues.append(.unknownPort(node: from.id, port: edge.port))
             }
-            if !used.insert("\(edge.from)|\(edge.port)").inserted {
+            if !used.insert("\(edge.from)|\(edge.port)|\(edge.to)").inserted {
                 issues.append(.duplicatePort(node: from.id, port: edge.port))
             }
             if flow.node(edge.to)?.kind == KindID.any { issues.append(.edgeIntoAny(node: edge.to)) }

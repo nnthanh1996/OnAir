@@ -65,4 +65,20 @@ public enum CanvasGeometry {
         guard let rightmost = flow.nodes.max(by: { $0.x < $1.x }) else { return CanvasPoint(x: 40, y: 40) }
         return CanvasPoint(x: rightmost.x + nodeWidth + 60, y: rightmost.y)
     }
+
+    /// Where a link leaves a place: the middle of its right edge.
+    public static func linkStart(of node: Node) -> CanvasPoint {
+        CanvasPoint(x: node.x + nodeWidth, y: node.y + nodeHeight / 2)
+    }
+
+    /// The point halfway along a curve (t = 0.5), where a link's chip sits.
+    public static func midpoint(of c: CanvasCurve) -> CanvasPoint {
+        CanvasPoint(x: (c.start.x + 3 * c.control1.x + 3 * c.control2.x + c.end.x) / 8,
+                    y: (c.start.y + 3 * c.control1.y + 3 * c.control2.y + c.end.y) / 8)
+    }
+
+    /// True when no block covers `p`: a link dropped here makes a new state.
+    public static func isEmpty(at p: CanvasPoint, in flow: Flow) -> Bool {
+        !flow.nodes.contains { p.x >= $0.x && p.x <= $0.x + nodeWidth && p.y >= $0.y && p.y <= $0.y + nodeHeight }
+    }
 }

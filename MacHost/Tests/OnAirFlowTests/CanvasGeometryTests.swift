@@ -71,4 +71,20 @@ struct CanvasGeometryTests {
         let nodes = [Node(kind: "trigger.notification", x: 40, y: 40), Node(kind: "action.mute", x: 300, y: 80)]
         #expect(CanvasGeometry.freeSpot(in: Flow(name: "t", scope: .feed, nodes: nodes)) == CanvasPoint(x: 536, y: 80))
     }
+
+    @Test func linksLeaveTheMiddleOfTheRightEdge() {
+        let n = Node(kind: KindID.state, x: 100, y: 40)
+        #expect(CanvasGeometry.linkStart(of: n) == CanvasPoint(x: 100 + CanvasGeometry.nodeWidth, y: 40 + CanvasGeometry.nodeHeight / 2))
+    }
+
+    @Test func midpointIsTheCurvesCentre() {
+        let c = CanvasGeometry.curve(from: CanvasPoint(x: 0, y: 0), to: CanvasPoint(x: 200, y: 100))
+        #expect(CanvasGeometry.midpoint(of: c) == CanvasPoint(x: 100, y: 50))
+    }
+
+    @Test func aSpotIsEmptyWhenNoBlockCoversIt() {
+        let flow = Flow(name: "x", scope: .approval, nodes: [Node(kind: "trigger.approval", x: 40, y: 40)])
+        #expect(!CanvasGeometry.isEmpty(at: CanvasPoint(x: 100, y: 60), in: flow))
+        #expect(CanvasGeometry.isEmpty(at: CanvasPoint(x: 400, y: 400), in: flow))
+    }
 }

@@ -140,4 +140,23 @@ struct PresentationTests {
             #expect(issue.node == node)
         }
     }
+
+    @Test func linkCaptionsReadLikeTheDesign() {
+        var d = FlowDraft.blank(scope: .approval, name: "x")
+        let t = d.flow.nodes[0].id
+        let a = d.addNode(KindID.state, at: CanvasPoint(x: 240, y: 40))!
+        let b = d.addNode(KindID.state, at: CanvasPoint(x: 460, y: 40))!
+        d.addLink(from: t, to: a); d.addLink(from: a, to: b)
+        let ta = Link(from: t, port: "next", to: a, rule: nil).id
+        let ab = Link(from: a, port: "next", to: b, rule: nil).id
+        func caption(_ id: String) -> String { LinkCaption.text(for: d.links.links.first { $0.id == id }!, in: d.flow, catalog: .v1) }
+        #expect(caption(ta) == "Choose…")
+        let rule = d.setRule(ta, kind: "cond.source")!
+        d.setParam(rule, "source", .choice("claudeCode"))
+        #expect(caption(ta) == "IF Source is Claude code")
+        d.setRule(ab, kind: "action.autoAllow")
+        #expect(caption(ab) == "Auto-allow")
+        d.setTimer(ab, seconds: 300)
+        #expect(caption(ab) == "Time passed · 5 min")
+    }
 }
