@@ -30,6 +30,7 @@ final class Host {
     let learner = Learner(file: Host.learnerFile)
     /// The user's rule flows; only enabled ones run.
     let flowStore = FlowStore(url: Host.flowsFile)
+    let flowGenerator: any FlowGenerator = FoundationModelsFlowGenerator()
     @ObservationIgnored private(set) lazy var flowRunner = FlowRunner(
         store: flowStore, states: FlowStateStore(url: Host.flowStateFile))
     /// Ranked activity for the phone. Built in `init`; it publishes through the router once
