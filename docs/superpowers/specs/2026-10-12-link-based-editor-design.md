@@ -61,7 +61,7 @@ The validator drops `duplicatePort` for edges to different targets, and keeps it
 
 ## Editor
 
-- **Palette** (left): Trigger, State, Any state only. Rules are no longer blocks. A click adds a block at a free spot.
+- **Palette** (left): State and Any state only (a flow has exactly one trigger). Rules are no longer blocks. A click adds a block at a free spot.
 - **Drawing a link:** drag from a place's handle. A dashed wire follows the pointer. Release on a place to link; release on empty canvas to create a new state; anywhere else cancels.
 - **Link chip:** an empty link shows "＋ Choose…". A link with a rule shows it ("IF Source is Claude Code", "Pin"). Risky actions use the red chip.
 - **Picker:** clicking a chip opens a popover with Conditions and Actions tabs, listing only kinds allowed in the flow's scope, plus "Time passed…" for state sources. Choosing one that has settings shows its fields in the same popover (the existing inspector form). "No rule" clears it.
