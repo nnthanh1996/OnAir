@@ -99,25 +99,39 @@ public struct Engine: Sendable {
         var current = start
         var port = startPort
         for _ in 0..<Self.stepLimit {
-            guard let edge = flow.edge(from: current, port: port) else { return true } // no edge: a normal end
-            guard let node = flow.node(edge.to), let kind = catalog[node.kind] else { return false }
+            // Several links may leave one port. They are tried in order and the first that passes is
+            // taken. A failing condition with a "no" wire decides (the branching shape); one without
+            // lets the next link have its turn.
+            var taken: (node: Node, kind: NodeKind, exit: String)?
+            var failed: Node?
+            for edge in flow.edges where edge.from == current && edge.port == port {
+                guard let node = flow.node(edge.to), let kind = catalog[node.kind] else { return false }
+                if kind.category == .condition {
+                    if matches(node, event) { taken = (node, kind, "yes"); break }
+                    if flow.edge(from: node.id, port: "no") != nil { taken = (node, kind, "no"); break }
+                    failed = failed ?? node
+                    continue
+                }
+                taken = (node, kind, "next")
+                break
+            }
+            guard let (node, kind, exit) = taken else {
+                if let failed { out.trace.append(TraceStep(node: failed.id, port: "no")) }
+                return true // no link, or none passed: a normal end
+            }
             switch kind.category {
-            case .trigger:
-                port = "next"
-                out.trace.append(TraceStep(node: node.id, port: port))
-            case .condition:
-                port = matches(node, event) ? "yes" : "no"
-                out.trace.append(TraceStep(node: node.id, port: port))
+            case .trigger, .condition:
+                out.trace.append(TraceStep(node: node.id, port: exit))
             case .action:
                 out.actions.append(ActionInvocation(kind: node.kind, params: node.params))
-                port = "next"
-                out.trace.append(TraceStep(node: node.id, port: port))
+                out.trace.append(TraceStep(node: node.id, port: exit))
             case .state:
                 out.newState = node.id
                 out.trace.append(TraceStep(node: node.id, port: nil))
                 return true
             }
             current = node.id
+            port = exit
         }
         return false
     }

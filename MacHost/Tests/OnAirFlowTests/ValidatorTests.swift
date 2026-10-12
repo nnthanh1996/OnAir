@@ -61,6 +61,15 @@ struct ValidatorTests {
         #expect(FlowValidator.validate(two.flow(scope: .approval)).issues.contains(.multipleTriggers))
     }
 
+    @Test func severalLinksOnOnePortAreAllowedToDifferentTargets() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval")
+        let s1 = b.add(KindID.state, ["name": .string("A")])
+        let s2 = b.add(KindID.state, ["name": .string("B")])
+        b.link(t, to: s1); b.link(t, to: s2)
+        #expect(FlowValidator.validate(b.flow(scope: .approval)).isValid)
+    }
+
     @Test func edgeProblems() {
         var b = FlowBuilder()
         let t = b.add("trigger.approval")
@@ -69,7 +78,7 @@ struct ValidatorTests {
         let k = b.add("action.askOnWatch")
         b.link(t, to: c)
         b.link(c, "yes", to: a)
-        b.link(c, "yes", to: k)            // second edge on the same port
+        b.link(c, "yes", to: a)            // same port, same target twice
         b.link(c, "maybe", to: k)          // not a port of cond.risk
         let ghost = UUID()
         b.link(a, to: ghost)               // target does not exist

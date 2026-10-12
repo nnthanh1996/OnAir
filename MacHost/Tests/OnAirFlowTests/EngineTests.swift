@@ -230,4 +230,51 @@ struct EngineTests {
         #expect(!yes("cond.sender", ["sender": .string("")]))
         #expect(!yes("cond.app", ["app": .string("")]))
     }
+
+    // MARK: fan-out
+
+    func fanOut(guardedFirst: Bool) -> (Flow, low: UUID, other: UUID) {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval")
+        let c = b.add("cond.risk", ["atMost": .choice("low")])
+        let low = b.add(KindID.state, ["name": .string("Low")])
+        let other = b.add(KindID.state, ["name": .string("Other")])
+        if guardedFirst { b.link(t, to: c); b.link(t, to: other) } else { b.link(t, to: other); b.link(t, to: c) }
+        b.link(c, "yes", to: low)
+        return (b.flow(scope: .approval), low, other)
+    }
+
+    @Test func firstPassingLinkWins() {
+        let (flow, low, other) = fanOut(guardedFirst: true)
+        #expect(engine.run(flow, event: approval(risk: "low"), state: nil).newState == low)
+        #expect(engine.run(flow, event: approval(risk: "high"), state: nil).newState == other)
+    }
+
+    @Test func linkOrderIsPriority() {
+        let (flow, _, other) = fanOut(guardedFirst: false)
+        #expect(engine.run(flow, event: approval(risk: "low"), state: nil).newState == other)
+    }
+
+    @Test func aFailingConditionWithoutANoWireFallsToTheNextLink() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval")
+        let c1 = b.add("cond.risk", ["atMost": .choice("low")])
+        let c2 = b.add("cond.source", ["source": .choice("claudeCode")])
+        let ask = b.add("action.askOnWatch")
+        b.link(t, to: c1); b.link(t, to: c2); b.link(c1, "yes", to: ask); b.link(c2, "yes", to: ask)
+        let out = engine.run(b.flow(scope: .approval), event: approval(risk: "high"), state: nil)
+        #expect(out.actions.map(\.kind) == ["action.askOnWatch"])
+    }
+
+    @Test func whenEveryLinkFailsNothingMatches() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval")
+        let c1 = b.add("cond.risk", ["atMost": .choice("low")])
+        let c2 = b.add("cond.source", ["source": .choice("terminal")])
+        let ask = b.add("action.askOnWatch")
+        b.link(t, to: c1); b.link(t, to: c2); b.link(c1, "yes", to: ask); b.link(c2, "yes", to: ask)
+        let out = engine.run(b.flow(scope: .approval), event: approval(risk: "high"), state: nil)
+        #expect(!out.matched)
+        #expect(out.trace.last?.port == "no")
+    }
 }
