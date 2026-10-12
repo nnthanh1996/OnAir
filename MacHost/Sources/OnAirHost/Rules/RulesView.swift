@@ -10,11 +10,14 @@ struct RulesView: View {
     @Binding var editor: FlowEditorModel?
     @State private var confirming: (id: UUID, summary: FlowListModel.RiskSummary)?
     @State private var message: String?
+    @State private var author: FlowAuthoringModel
+    @State private var showAI = false
 
     init(host: Host, editor: Binding<FlowEditorModel?>) {
         self.host = host
         _editor = editor
         _list = State(initialValue: FlowListModel(store: host.flowStore))
+        _author = State(initialValue: FlowAuthoringModel(store: host.flowStore, generator: host.flowGenerator))
     }
 
     var body: some View {
@@ -54,20 +57,37 @@ struct RulesView: View {
                                    onCancel: { self.confirming = nil })
             }
         }
+        .sheet(isPresented: $showAI) {
+            AIDraftSheet(model: author,
+                         onOpen: { flow, dryRun in
+                             showAI = false
+                             open(flow).map { if dryRun { $0.runDryRun() } }
+                         },
+                         onClose: { showAI = false })
+        }
     }
 
     private var header: some View {
-        HStack {
-            Text("Rules").font(.system(.largeTitle, design: .rounded, weight: .bold))
-            Spacer()
-            Menu {
-                Button("Approvals rule") { open(list.makeNew(scope: .approval)) }
-                Button("Notifications rule") { open(list.makeNew(scope: .feed)) }
-            } label: {
-                Label("New rule", systemImage: "plus")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Rules").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                Spacer()
+                Button { showAI = true } label: { Label("Create with AI", systemImage: "sparkles") }
+                    .buttonStyle(.glass)
+                    .disabled(author.unavailableReason != nil)
+                    .help(author.unavailableReason ?? "Describe a rule in a sentence")
+                Menu {
+                    Button("Approvals rule") { open(list.makeNew(scope: .approval)) }
+                    Button("Notifications rule") { open(list.makeNew(scope: .feed)) }
+                } label: {
+                    Label("New rule", systemImage: "plus")
+                }
+                .buttonStyle(.glass)
+                .menuIndicator(.hidden)
             }
-            .buttonStyle(.glass)
-            .menuIndicator(.hidden)
+            if let reason = author.unavailableReason {
+                Text(reason).font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -134,9 +154,12 @@ struct RulesView: View {
         open(flow)
     }
 
-    private func open(_ flow: Flow) {
+    @discardableResult
+    private func open(_ flow: Flow) -> FlowEditorModel? {
         message = nil
-        editor = FlowEditorModel(flow: flow, store: host.flowStore, feedSamples: { host.feed.recentSamples() })
+        let model = FlowEditorModel(flow: flow, store: host.flowStore, feedSamples: { host.feed.recentSamples() })
+        editor = model
+        return model
     }
 }
 
