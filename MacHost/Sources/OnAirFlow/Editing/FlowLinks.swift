@@ -46,18 +46,27 @@ public struct FlowLinks: Equatable, Sendable {
             collapsed[node.id] = outbound[0].to
         }
 
+        // At most one link per (from, to) pair, so link ids are unique. The first edge wins; a later
+        // one for the same pair stays a card (rule) or a wire (plain edge).
         var links: [Link] = []
-        for edge in flow.edges where isPlace(edge.from) {
+        var seen = Set<String>()
+        var plainLinkEdges = Set<Int>()
+        for (i, edge) in flow.edges.enumerated() where isPlace(edge.from) {
             if let rule = flow.node(edge.to), let end = collapsed[rule.id] {
-                links.append(Link(from: edge.from, port: edge.port, to: end, rule: rule))
-            } else if isPlace(edge.to) {
+                if seen.insert("\(edge.from)>\(end)").inserted {
+                    links.append(Link(from: edge.from, port: edge.port, to: end, rule: rule))
+                } else {
+                    collapsed[rule.id] = nil
+                }
+            } else if isPlace(edge.to), seen.insert("\(edge.from)>\(edge.to)").inserted {
                 links.append(Link(from: edge.from, port: edge.port, to: edge.to, rule: nil))
+                plainLinkEdges.insert(i)
             }
         }
         let cards = flow.nodes.filter { collapsed[$0.id] == nil }
-        let wires = flow.edges.filter {
-            collapsed[$0.from] == nil && collapsed[$0.to] == nil && !(isPlace($0.from) && isPlace($0.to))
-        }
+        let wires = flow.edges.enumerated().filter { i, e in
+            collapsed[e.from] == nil && collapsed[e.to] == nil && !plainLinkEdges.contains(i)
+        }.map(\.element)
         return FlowLinks(links: links, cards: cards, wires: wires)
     }
 }

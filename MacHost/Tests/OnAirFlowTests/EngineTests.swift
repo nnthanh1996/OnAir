@@ -276,5 +276,17 @@ struct EngineTests {
         let out = engine.run(b.flow(scope: .approval), event: approval(risk: "high"), state: nil)
         #expect(!out.matched)
         #expect(out.trace.last?.port == "no")
+        #expect(out.trace.last?.node == c1) // the first failed condition is the one recorded
+    }
+
+    @Test func aFailingConditionWithANoWireDecidesBeforeLaterLinks() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval")
+        let c = b.add("cond.risk", ["atMost": .choice("low")])
+        let deny = b.add(KindID.state, ["name": .string("No")])
+        let other = b.add(KindID.state, ["name": .string("Other")])
+        b.link(t, to: c); b.link(t, to: other); b.link(c, "no", to: deny)
+        let out = engine.run(b.flow(scope: .approval), event: approval(risk: "high"), state: nil)
+        #expect(out.newState == deny)
     }
 }
