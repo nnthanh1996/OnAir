@@ -136,4 +136,15 @@ struct FlowDraftLinkTests {
         #expect(d.flow.node(a)?.params["after"] == nil)
         #expect(d.links.links.last?.port == "next")
     }
+
+    @Test func aTimerIsRefusedWhenAnotherTimeoutEdgeLeavesTheState() {
+        var (d, t, a, b) = draft()
+        d.addLink(from: t, to: a); d.addLink(from: a, to: b)
+        let card = d.addNode("action.askOnWatch", at: CanvasPoint(x: 680, y: 40))!
+        d.flow.edges.append(Edge(from: a, port: "timeout", to: card)) // a wire, not a link
+        let before = d.flow
+        let ok = d.setTimer(Link(from: a, port: "next", to: b, rule: nil).id, seconds: 60)
+        #expect(!ok)
+        #expect(d.flow == before)
+    }
 }

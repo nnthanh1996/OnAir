@@ -72,7 +72,11 @@ public final class FlowEditorModel {
 
     @discardableResult
     public func removeSelected() -> Bool {
-        if let link = selectedLink { return removeLink(link) }
+        if let link = selectedLink {
+            let removed = removeLink(link)
+            selectedLink = nil
+            return removed
+        }
         guard let id = selection, draft.removeNode(id) else { return false }
         selection = nil
         edited()
@@ -108,7 +112,7 @@ public final class FlowEditorModel {
         guard let wire = pending else { return false }
         pending = nil
         let target = CanvasGeometry.inputNode(at: point, in: draft.flow, catalog: draft.catalog, excluding: wire.from)
-        guard draft.isPlace(wire.from), wire.port == "next" else {
+        guard draft.isPlace(wire.from) else {
             guard let target, draft.connect(from: wire.from, port: wire.port, to: target) else { return false }
             edited()
             return true
@@ -120,12 +124,10 @@ public final class FlowEditorModel {
             if let end { draft.setParam(end, "name", .string("New state")) }
         }
         guard let end else { return false }
-        if draft.flow.node(end).flatMap({ draft.catalog[$0.kind] })?.category == .state {
-            guard draft.addLink(from: wire.from, to: end) else { return false }
-            selectedLink = Link(from: wire.from, port: "next", to: end, rule: nil).id
-        } else if !draft.connect(from: wire.from, port: wire.port, to: end) {
-            return false
-        }
+        // A place only links to states; a drop on any other block cancels.
+        guard draft.flow.node(end).flatMap({ draft.catalog[$0.kind] })?.category == .state,
+              draft.addLink(from: wire.from, to: end) else { return false }
+        selectedLink = Link(from: wire.from, port: "next", to: end, rule: nil).id
         edited()
         return true
     }

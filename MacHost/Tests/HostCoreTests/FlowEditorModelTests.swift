@@ -69,20 +69,40 @@ struct FlowEditorModelTests {
 
     // MARK: wiring
 
-    @Test func draggingFromAPortToABlockMakesAWire() throws {
+    @Test func draggingFromACardPortToABlockMakesAWire() throws {
         let (m, _, url) = make(); defer { removeFlowTestDir(url) }
-        let trigger = m.flow.nodes[0].id
+        let cond = try #require(m.addNode("cond.risk"))
         let ask = try #require(m.addNode("action.askOnWatch"))
         let target = try #require(m.flow.node(ask))
 
-        m.beginConnection(from: trigger, port: "next", at: CanvasPoint(x: 216, y: 70))
-        #expect(m.pending == FlowEditorModel.PendingConnection(from: trigger, port: "next", tip: CanvasPoint(x: 216, y: 70)))
+        m.beginConnection(from: cond, port: "yes", at: CanvasPoint(x: 216, y: 70))
+        #expect(m.pending == FlowEditorModel.PendingConnection(from: cond, port: "yes", tip: CanvasPoint(x: 216, y: 70)))
         m.dragConnection(to: CanvasPoint(x: target.x + 10, y: target.y + 10))
         #expect(m.pending?.tip == CanvasPoint(x: target.x + 10, y: target.y + 10))
         let made = m.endConnection(at: CanvasPoint(x: target.x + 10, y: target.y + 10))
         #expect(made)
         #expect(m.pending == nil)
-        #expect(m.flow.edges == [Edge(from: trigger, port: "next", to: ask)])
+        #expect(m.flow.edges == [Edge(from: cond, port: "yes", to: ask)])
+    }
+
+    @Test func droppingAPlacesLinkOnACardCancelsAndKeepsEveryLink() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        let t = m.flow.nodes[0].id
+        let a = try #require(m.addNode(KindID.state, at: CanvasPoint(x: 400, y: 100)))
+        let b = try #require(m.addNode(KindID.state, at: CanvasPoint(x: 400, y: 300)))
+        for end in [a, b] {
+            m.beginConnection(from: t, port: "next", at: CanvasPoint(x: 220, y: 70))
+            let e = try #require(m.flow.node(end))
+            m.endConnection(at: CanvasPoint(x: e.x + 10, y: e.y + 10))
+        }
+        _ = m.setRule(m.links.links[0].id, kind: "cond.risk")
+        let card = try #require(m.addNode("action.askOnWatch", at: CanvasPoint(x: 800, y: 100)))
+        let before = m.flow
+        m.beginConnection(from: t, port: "next", at: CanvasPoint(x: 220, y: 70))
+        let target = try #require(m.flow.node(card))
+        #expect(!m.endConnection(at: CanvasPoint(x: target.x + 10, y: target.y + 10)))
+        #expect(m.pending == nil)
+        #expect(m.flow == before)
     }
 
     @Test func droppingOnABlockThatCannotTakeItLeavesTheOldWireAlone() throws {
@@ -256,12 +276,10 @@ struct FlowEditorModelTests {
 
     @Test func droppingOnTheTriggerCreatesNothing() throws {
         let (m, _, url) = make(); defer { removeFlowTestDir(url) }
-        let trigger = m.flow.nodes[0].id
         _ = try #require(m.addNode(KindID.state, at: CanvasPoint(x: 400, y: 100)))
         m.beginConnection(from: m.flow.nodes[1].id, port: "next", at: CanvasPoint(x: 600, y: 130))
         #expect(!m.endConnection(at: CanvasPoint(x: 60, y: 60))) // over the trigger
         #expect(m.flow.nodes.count == 2)
-        _ = trigger
     }
 
     @Test func pickingARuleEditsTheSelectedLinkAndDeleteRemovesIt() throws {

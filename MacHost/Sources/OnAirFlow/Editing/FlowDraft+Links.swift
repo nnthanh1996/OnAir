@@ -47,7 +47,7 @@ extension FlowDraft {
     public mutating func setTimer(_ linkID: String, seconds: Double) -> Bool {
         guard seconds > 0, let link = links.links.first(where: { $0.id == linkID }),
               flow.node(link.from)?.kind == KindID.state,
-              !links.links.contains(where: { $0.from == link.from && $0.port == "timeout" && $0.id != linkID })
+              !flow.edges.contains(where: { $0.from == link.from && $0.port == "timeout" && !(link.port == "timeout" && $0.to == link.to) })
         else { return false }
         let index = detach(link)
         flow.edges.insert(Edge(from: link.from, port: "timeout", to: link.to), at: index)

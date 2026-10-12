@@ -45,7 +45,7 @@ public enum LinkCaption {
             return kind.category == .condition ? "IF \(body)" : body
         }
         if link.port == "timeout", let after = flow.node(link.from)?.duration("after") {
-            return "Time passed · " + (after >= 60 ? "\(Int(after / 60)) min" : "\(Int(after)) s")
+            return "Time passed · " + Inspector.format(.duration(after))
         }
         return "Choose…"
     }
