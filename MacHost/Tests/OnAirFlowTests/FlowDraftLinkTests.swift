@@ -127,6 +127,29 @@ struct FlowDraftLinkTests {
         #expect(!r19) // from the trigger
     }
 
+    @Test func aTimerNeedsPositiveSecondsAndANamedState() {
+        var (d, t, a, b) = draft()
+        let any = d.addNode(KindID.any, at: CanvasPoint(x: 680, y: 40))!
+        d.addLink(from: t, to: a); d.addLink(from: a, to: b); d.addLink(from: any, to: b)
+        let ab = Link(from: a, port: "next", to: b, rule: nil).id
+        let before = d.flow
+        let zero = d.setTimer(ab, seconds: 0), negative = d.setTimer(ab, seconds: -5)
+        let fromAny = d.setTimer(Link(from: any, port: "next", to: b, rule: nil).id, seconds: 60)
+        #expect(!zero && !negative && !fromAny)
+        #expect(d.flow == before)
+    }
+
+    @Test func clearingATimerLinkKeepsAfterWhileAnotherTimeoutEdgeLeaves() {
+        var (d, t, a, b) = draft()
+        d.addLink(from: t, to: a); d.addLink(from: a, to: b)
+        let card = d.addNode("action.askOnWatch", at: CanvasPoint(x: 680, y: 40))!
+        let id = Link(from: a, port: "next", to: b, rule: nil).id
+        d.setTimer(id, seconds: 60)
+        d.flow.edges.append(Edge(from: a, port: "timeout", to: card)) // a wire from an AI flow
+        d.clearRule(id)
+        #expect(d.flow.node(a)?.params["after"] == .duration(60))
+    }
+
     @Test func settingARuleOnATimerLinkLeavesTheTimeoutPort() throws {
         var (d, t, a, b) = draft()
         d.addLink(from: t, to: a); d.addLink(from: a, to: b)

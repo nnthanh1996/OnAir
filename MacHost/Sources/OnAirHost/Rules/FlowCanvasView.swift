@@ -158,6 +158,7 @@ struct NodeCardView: View {
     let space: String
     let onDrag: (CGSize) -> Void
     let onDrop: (CGSize) -> Void
+    @GestureState private var live: CGSize = .zero
 
     var body: some View {
         let kind = model.draft.catalog[node.kind]
@@ -186,11 +187,11 @@ struct NodeCardView: View {
             }
             .gesture(
                 DragGesture(minimumDistance: 4, coordinateSpace: .named(space))
-                    .onChanged {
-                        if model.selection != node.id { model.selection = node.id }
-                        onDrag($0.translation)
-                    }
+                    .updating($live) { value, state, _ in state = value.translation }
+                    .onChanged { _ in if model.selection != node.id { model.selection = node.id } }
                     .onEnded { onDrop($0.translation) })
+            // A cancelled drag never ends, but `live` still resets to zero: that releases the block.
+            .onChange(of: live) { _, translation in onDrag(translation) }
             .onTapGesture { model.selection = node.id }
 
             if let kind {

@@ -26,7 +26,7 @@ extension FlowIssue {
         case .unknownKind: "This block isn't supported"
         case .wrongScope: "This block can't be used in this kind of rule"
         case .unknownPort(_, let port): "This block has no “\(port)” output"
-        case .duplicatePort(_, let port): "“\(port)” leads to more than one block"
+        case .duplicatePort(_, let port): "“\(port)” leads to the same block twice"
         case .edgeIntoAny: "Nothing can lead into Any state"
         case .danglingEdge: "A connection points at a missing block"
         }

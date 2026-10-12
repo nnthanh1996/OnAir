@@ -1,7 +1,7 @@
 import Foundation
 
-/// A flow being edited. Every operation keeps the flow structurally sound (no dangling edges, at
-/// most one edge per port, exactly one trigger), so the validator only has to report what the
+/// A flow being edited. Every operation keeps the flow structurally sound (no dangling edges, no
+/// repeated edge, exactly one trigger), so the validator only has to report what the
 /// user still has to fill in. Pure value type: the editor model owns the undo-free state.
 public struct FlowDraft: Equatable, Sendable {
     public internal(set) var flow: Flow
@@ -91,8 +91,9 @@ public struct FlowDraft: Equatable, Sendable {
         return true
     }
 
-    public mutating func disconnect(from: UUID, port: String) {
-        flow.edges.removeAll { $0.from == from && $0.port == port }
+    /// Removes the edge to `to`, or every edge on the port when `to` is nil.
+    public mutating func disconnect(from: UUID, port: String, to: UUID? = nil) {
+        flow.edges.removeAll { $0.from == from && $0.port == port && (to == nil || $0.to == to) }
     }
 
     // MARK: checking

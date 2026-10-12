@@ -143,8 +143,8 @@ public final class FlowEditorModel {
         return true
     }
 
-    public func disconnect(from node: UUID, port: String) {
-        draft.disconnect(from: node, port: port)
+    public func disconnect(from node: UUID, port: String, to target: UUID? = nil) {
+        draft.disconnect(from: node, port: port, to: target)
         edited()
     }
 

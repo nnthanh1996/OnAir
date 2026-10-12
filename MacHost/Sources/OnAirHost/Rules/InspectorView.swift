@@ -36,11 +36,13 @@ struct InspectorView: View {
 
     @ViewBuilder
     private func wires(_ node: Node, _ kind: NodeKind) -> some View {
-        let wired = kind.ports.filter { model.flow.edge(from: node.id, port: $0) != nil }
+        let wired = model.flow.edges.filter { $0.from == node.id && kind.ports.contains($0.port) }
         if !wired.isEmpty {
             SectionTitle("Connections")
-            ForEach(wired, id: \.self) { port in
-                Button("Disconnect “\(port)”") { model.disconnect(from: node.id, port: port) }.buttonStyle(.glass)
+            ForEach(wired, id: \.wireID) { edge in
+                let target = model.flow.node(edge.to).flatMap { model.draft.catalog[$0.kind]?.title } ?? "block"
+                Button("Disconnect “\(edge.port)” → \(target)") { model.disconnect(from: node.id, port: edge.port, to: edge.to) }
+                    .buttonStyle(.glass)
             }
         }
     }

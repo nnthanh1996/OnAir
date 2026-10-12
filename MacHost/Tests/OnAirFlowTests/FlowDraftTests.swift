@@ -167,6 +167,19 @@ struct FlowDraftTests {
         #expect(d.flow.edges == [Edge(from: risk, port: "no", to: ask)])
     }
 
+    @Test func disconnectCanTargetOneEdgeOfAFanOut() throws {
+        var d = FlowDraft.blank(scope: .approval, name: "Fan")
+        let riskOpt = d.addNode("cond.risk", at: CanvasPoint(x: 240, y: 40))
+        let risk = try #require(riskOpt)
+        let aOpt = d.addNode("action.autoAllow", at: CanvasPoint(x: 460, y: 20))
+        let a = try #require(aOpt)
+        let bOpt = d.addNode("action.askOnWatch", at: CanvasPoint(x: 460, y: 100))
+        let b = try #require(bOpt)
+        d.flow.edges += [Edge(from: risk, port: "yes", to: a), Edge(from: risk, port: "yes", to: b)]
+        d.disconnect(from: risk, port: "yes", to: a)
+        #expect(d.flow.edges == [Edge(from: risk, port: "yes", to: b)])
+    }
+
     // MARK: settings, name, validation
 
     @Test func setParamSetsAndClears() throws {

@@ -235,8 +235,7 @@ struct FlowEditorModelTests {
 
     @Test func dryRunOnABrokenRuleHighlightsNothing() throws {
         let (m, _, url) = make(); defer { removeFlowTestDir(url) }
-        let app = try #require(m.addNode("cond.app")) // unconnected and missing "app"
-        _ = app
+        _ = try #require(m.addNode("cond.app")) // unconnected and missing "app"
         m.runDryRun()
         #expect(m.dryRun?.problem == "Fix the highlighted blocks first")
         #expect(m.highlight.isEmpty)
