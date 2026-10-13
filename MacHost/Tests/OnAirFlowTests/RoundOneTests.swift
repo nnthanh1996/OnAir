@@ -46,6 +46,8 @@ struct RoundOneTests {
         let flow = approvalFlow("cond.repeated", p)
         let event = FlowEvent(scope: .approval, source: "macApp", app: "Mail")
         #expect(!Engine().run(flow, event: event, state: nil, history: FakeHistory(repeatCount: 9)).matched)
+        let withSender = FlowEvent(scope: .approval, source: "macApp", app: "Mail", sender: "a@b.c")
+        #expect(!Engine().run(flow, event: withSender, state: nil, history: FakeHistory(repeatCount: 9)).matched)
     }
 
     @Test func commandMatchesCommandNotTitle() {

@@ -168,7 +168,7 @@ public struct Engine: Sendable {
             return words.contains { !$0.isEmpty && text.contains($0.lowercased()) }
         case "cond.repeated":
             guard let count = node.int("count"), let within = node.duration("within"), let by = node.choice("by") else { return false }
-            if by == "sender", event.sender == nil { return false }
+            if by == "sender", event.scope == .approval || event.sender == nil { return false }
             return history.repeats(by: by, event: event, within: within) + 1 >= count
         case "cond.command":
             guard let words = node.list("words"), let command = event.command?.lowercased() else { return false }
