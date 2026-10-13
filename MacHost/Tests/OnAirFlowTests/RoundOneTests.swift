@@ -95,6 +95,10 @@ struct RoundOneTests {
         }
         #expect(report(.feed, ["behavior": .choice("hold")]).contains { if case .missingParam(_, "after") = $0 { true } else { false } })
         #expect(report(.feed, ["behavior": .choice("hold"), "after": .duration(900)]).isEmpty)
+        // A hold's timer is 1 min…24 h; a legacy timer on a plain state keeps validating.
+        #expect(!report(.feed, ["behavior": .choice("hold"), "after": .duration(5)]).isEmpty)
+        #expect(report(.feed, ["after": .duration(30)]).isEmpty)
+        #expect(report(.feed, ["behavior": .choice("mute"), "after": .duration(30)]).isEmpty)
         #expect(report(.approval, ["behavior": .choice("remember")]).contains { if case .missingParam(_, "delay") = $0 { true } else { false } })
         #expect(report(.approval, ["behavior": .choice("remember"), "delay": .duration(600)]).isEmpty)
         #expect(report(.approval, ["behavior": .choice("hold"), "after": .duration(900)]).contains { if case .wrongScope = $0 { true } else { false } })

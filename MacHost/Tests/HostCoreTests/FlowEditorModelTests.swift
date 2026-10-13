@@ -349,6 +349,17 @@ struct FlowEditorModelTests {
         #expect(m.flow.node(s)?.duration("after") == 900) // the timer is the link's, kept
     }
 
+    @Test func setBehaviorSeedsAReminderAtOneMinute() throws {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval"), s = b.add(KindID.state, ["name": .string("S")])
+        b.link(t, to: s)
+        let (m, _, url) = make(b.flow(scope: .approval)); defer { removeFlowTestDir(url) }
+        m.setBehavior(s, .remindLater)
+        #expect(m.flow.node(s)?.duration("delay") == 60)
+        m.setBehavior(s, .escalate)
+        #expect(m.flow.node(s)?.duration("delay") == 60)
+    }
+
     @Test func setBehaviorIgnoresOutOfScopeChoice() throws {
         var b = FlowBuilder()
         let t = b.add("trigger.approval"), s = b.add(KindID.state, ["name": .string("S")])

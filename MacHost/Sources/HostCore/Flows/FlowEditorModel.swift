@@ -107,7 +107,7 @@ public final class FlowEditorModel {
             if node.duration("after") == nil { setParam(id, "after", .duration(900)) }
             setParam(id, "delay", nil); setParam(id, "escalateTo", nil)
         case .remember, .remindLater, .escalate:
-            if node.duration("delay") == nil { setParam(id, "delay", .duration(behavior == .remember ? 600 : 300)) }
+            if node.duration("delay") == nil { setParam(id, "delay", .duration(behavior == .remember ? 600 : 60)) }
             if behavior != .escalate { setParam(id, "escalateTo", nil) }
         case .none, .mute:
             setParam(id, "delay", nil); setParam(id, "escalateTo", nil)

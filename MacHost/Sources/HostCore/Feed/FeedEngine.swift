@@ -1,4 +1,5 @@
 import Foundation
+import OnAirFlow
 import Observation
 import OnAirKit
 import os
@@ -366,7 +367,25 @@ public final class FeedEngine {
 
     /// Puts a digest (or any released item) on the feed, bypassing the flows that produced it.
     func addDigest(_ item: RankedItem) {
+        let before = Set(ranked.map(\.event.id))
         ranked = Array(Self.ordered(Self.capUrgent(ranked + [item])).prefix(Self.memoryLimit))
+        let kept = Set(ranked.map(\.event.id))
+        // Items pushed out by the memory limit no longer rest in a flow state or stay held.
+        for id in before where !kept.contains(id) { flowRunner?.states.clear(id); eventApps[id] = nil }
+        changed()
+    }
+
+    /// A timed flow outcome ("Time passed" link) applied to an item still on the feed. A mute drops it.
+    func applyTimed(_ actions: [ActionInvocation], to id: String, flowName: String) {
+        guard let index = ranked.firstIndex(where: { $0.event.id == id }) else { return }
+        if let adjusted = FeedFlowStage.apply(actions, to: ranked[index], flowName: flowName) {
+            ranked[index] = adjusted
+            ranked = Self.ordered(Self.capUrgent(ranked))
+        } else {
+            ranked.remove(at: index)
+            eventApps[id] = nil
+            flowRunner?.states.clear(id)
+        }
         changed()
     }
 

@@ -24,6 +24,17 @@ struct FlowHistoryTests {
         #expect(counter.count(by: "app", event: event, within: 86_400 * 2) == 1)
     }
 
+    @Test func feedRepeatsDoNotCountForApprovals() {
+        let counter = RepeatCounter()
+        let feed = FlowEvent(scope: .feed, source: "macApp", app: "Terminal")
+        let approval = FlowEvent(scope: .approval, source: "macApp", app: "Terminal")
+        counter.record(feed); counter.record(feed)
+        #expect(counter.count(by: "app", event: approval, within: 600) == 0)
+        counter.record(approval)
+        #expect(counter.count(by: "app", event: approval, within: 600) == 1)
+        #expect(counter.count(by: "app", event: feed, within: 600) == 2)
+    }
+
     @Test func counterNeverMatchesMissingKey() {
         let counter = RepeatCounter()
         let approval = FlowEvent(scope: .approval, source: "terminal")

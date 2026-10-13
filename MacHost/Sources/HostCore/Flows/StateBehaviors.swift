@@ -15,13 +15,19 @@ public final class StateBehaviors {
     private let memory: AnswerMemory
     private let pending: (String) -> Bool
     private let realert: (UUID) -> Void
+    private let prompt: (UUID) -> Prompt?
+    private let answer: (UUID, String) -> Void
     private weak var timers: FlowTimers?
     private static let log = Logger(subsystem: "com.alannguyen.onair", category: "flows")
 
     /// `pending` says whether the prompt behind an item id still waits for an answer; `realert`
     /// shows a pending prompt again (the host passes `PromptHub.realert`).
     public init(runner: FlowRunner, feed: FeedEngine, memory: AnswerMemory,
-                pending: @escaping (String) -> Bool, realert: @escaping (UUID) -> Void) {
+                pending: @escaping (String) -> Bool, realert: @escaping (UUID) -> Void,
+                prompt: @escaping (UUID) -> Prompt? = { _ in nil },
+                answer: @escaping (UUID, String) -> Void = { _, _ in }) {
+        self.prompt = prompt
+        self.answer = answer
         self.runner = runner
         self.feed = feed
         self.memory = memory
@@ -48,7 +54,10 @@ public final class StateBehaviors {
     /// link's actions on that digest. The first member's timer releases the whole group; the
     /// others then find nothing held and do nothing.
     private func advanced(_ itemID: String, _ decision: FlowRunner.Decision?) {
-        guard let group = feed.held.group(of: itemID) else { return }
+        guard let group = feed.held.group(of: itemID) else {
+            if let decision { appliedTimed(itemID, decision) }
+            return
+        }
         let ids = feed.held.itemIDs(in: group)
         let items = feed.held.release(group: group)
         // The digest stands for these items now; none of them rests in the flow any more.
@@ -62,6 +71,35 @@ public final class StateBehaviors {
             digest = adjusted
         }
         feed.addDigest(digest)
+    }
+
+    /// "Time passed" on an item that is not held. Feed: its actions apply to the item on the feed.
+    /// Approval: Auto-allow / Auto-deny answer the prompt if it still waits; a high-risk prompt is
+    /// never auto-allowed. Anything else leaves the prompt for the watch.
+    private func appliedTimed(_ itemID: String, _ decision: FlowRunner.Decision) {
+        let actions = decision.outcome.actions
+        guard !actions.isEmpty else { return }
+        guard itemID.hasPrefix("prompt:") else {
+            feed.applyTimed(actions, to: itemID, flowName: decision.flow.name)
+            return
+        }
+        guard pending(itemID), let id = UUID(uuidString: String(itemID.dropFirst("prompt:".count))),
+              let prompt = prompt(id) else { return }
+        for action in actions {
+            let ids: [String]
+            switch action.kind {
+            case "action.autoAllow":
+                guard prompt.risk != .high else { return }
+                ids = ApprovalFlowGate.allowIDs
+            case "action.autoDeny": ids = ApprovalFlowGate.denyIDs
+            case "action.askOnWatch": return
+            default: continue
+            }
+            guard let option = ids.lazy.compactMap({ i in prompt.options.first { $0.id == i } }).first else { return }
+            runner.states.clear(itemID)
+            answer(id, option.id)
+            return
+        }
     }
 
     /// Remind later and escalate: show the still-pending prompt again, once.

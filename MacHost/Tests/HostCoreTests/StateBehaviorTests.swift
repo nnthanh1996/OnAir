@@ -265,6 +265,85 @@ struct StateBehaviorTests {
         #expect(fx.runner.states.entry(for: "n1") == nil)
     }
 
+    // --- "Time passed" outcomes on items that are not held ---
+    private func timedFlow(scope: Flow.Scope, action: String, _ params: [String: Param] = [:]) -> Flow {
+        var b = FlowBuilder()
+        let t = b.add(scope == .feed ? "trigger.notification" : "trigger.approval")
+        let s = b.add(KindID.state, ["name": .string("Waiting"), "after": .duration(60)])
+        let a = b.add(action, params)
+        b.link(t, to: s); b.link(s, "timeout", to: a)
+        return b.flow(scope: scope)
+    }
+
+    @Test func feedTimeoutAppliesItsActionsToTheItem() async throws {
+        let fx = try Fixture(flow: timedFlow(scope: .feed, action: "action.setUrgency", ["level": .choice("high")]))
+        defer { fx.cleanup() }
+        let shown = await fx.feed.testIngest(.testItem(id: "n1", app: "Mail"))
+        #expect(shown.first?.bucket != .high)
+        fx.clock.advance(61); fx.timers.tick()
+        #expect(fx.feed.items.first { $0.id == "n1" }?.bucket == .high)
+        #expect(fx.runner.states.entry(for: "n1") == nil)
+    }
+
+    @Test func feedTimeoutMuteRemovesTheItem() async throws {
+        let fx = try Fixture(flow: timedFlow(scope: .feed, action: "action.mute"))
+        defer { fx.cleanup() }
+        _ = await fx.feed.testIngest(.testItem(id: "n1", app: "Mail"))
+        fx.clock.advance(61); fx.timers.tick()
+        #expect(fx.feed.testRankedIDs.isEmpty)
+    }
+
+    @Test func approvalTimeoutAutoDeniesAPendingPrompt() throws {
+        let fx = try Fixture(flow: timedFlow(scope: .approval, action: "action.autoDeny"))
+        defer { fx.cleanup() }
+        let prompt = Prompt.testPrompt(title: "Run", body: "ls", risk: .low)
+        fx.prompts.value[prompt.id] = prompt
+        fx.pendingIDs.insert(FeedEngine.promptItemID(prompt.id))
+        _ = fx.gate.decide(prompt)
+        fx.clock.advance(61); fx.timers.tick()
+        #expect(fx.answers.value == ["deny"])
+    }
+
+    @Test func approvalTimeoutAutoAllowsLowRiskButNeverHighRisk() throws {
+        for (risk, expected) in [(Risk.low, ["allow-once"]), (.high, [])] {
+            let fx = try Fixture(flow: timedFlow(scope: .approval, action: "action.autoAllow"))
+            defer { fx.cleanup() }
+            let prompt = Prompt.testPrompt(title: "Run", body: "ls", risk: risk)
+            fx.prompts.value[prompt.id] = prompt
+            fx.pendingIDs.insert(FeedEngine.promptItemID(prompt.id))
+            _ = fx.gate.decide(prompt)
+            fx.clock.advance(61); fx.timers.tick()
+            #expect(fx.answers.value == expected, "\(risk)")
+        }
+    }
+
+    @Test func approvalTimeoutSkipsAnAlreadyAnsweredPrompt() throws {
+        let fx = try Fixture(flow: timedFlow(scope: .approval, action: "action.autoDeny"))
+        defer { fx.cleanup() }
+        let prompt = Prompt.testPrompt(title: "Run", body: "ls", risk: .low)
+        fx.prompts.value[prompt.id] = prompt // not pending any more
+        _ = fx.gate.decide(prompt)
+        fx.clock.advance(61); fx.timers.tick()
+        #expect(fx.answers.value.isEmpty)
+    }
+
+    @Test func digestEvictionClearsFlowStateOfPushedOutItems() async throws {
+        let fx = try Fixture(behavior: "none", params: [:], scope: .feed)
+        defer { fx.cleanup() }
+        let base = Date.now
+        let events = (0..<FeedEngine.memoryLimit).map { i in
+            ActivityEvent(id: "n\(i)", source: .macApp, kind: .notification, bundleID: "com.apple.mail", appName: "Mail",
+                          sender: nil, title: "Hi", body: "", date: base.addingTimeInterval(Double(i)), grouped: 1)
+        }
+        await fx.feed.ingest(events)
+        let before = Set(fx.feed.testRankedIDs)
+        #expect(before.count == FeedEngine.memoryLimit)
+        fx.feed.addDigest(FeedFlowStage.digest(of: [.testItem(id: "x", app: "Mail")], date: base.addingTimeInterval(1000)))
+        let evicted = before.subtracting(fx.feed.testRankedIDs)
+        #expect(!evicted.isEmpty)
+        for id in evicted { #expect(fx.runner.states.entry(for: id) == nil) }
+    }
+
     // --- hold ---
     @Test func holdKeepsItemOffFeedThenReleasesOneDigest() async throws {
         let fx = try Fixture(behavior: "hold", params: ["after": .duration(900)], scope: .feed)
@@ -340,6 +419,8 @@ struct StateBehaviorTests {
     let published = Box<[Message]>([])
     private let pending = Box<Set<String>>([])
     private let realerts = Box<[UUID]>([])
+    let prompts = Box<[UUID: Prompt]>([:])
+    let answers = Box<[String]>([])
     var pendingIDs: Set<String> {
         get { pending.value }
         set { pending.value = newValue }
@@ -372,7 +453,9 @@ struct StateBehaviorTests {
         gate = ApprovalFlowGate(runner: runner)
         behaviors = StateBehaviors(runner: runner, feed: feed, memory: memory,
                                    pending: { [pending] in pending.value.contains($0) },
-                                   realert: { [realerts] in realerts.value.append($0) })
+                                   realert: { [realerts] in realerts.value.append($0) },
+                                   prompt: { [prompts] in prompts.value[$0] },
+                                   answer: { [answers] _, option in answers.value.append(option) })
         behaviors.wire(timers: timers)
         store.onChange = { [behaviors] in behaviors.flowChanged($0) }
     }

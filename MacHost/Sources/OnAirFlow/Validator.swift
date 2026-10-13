@@ -40,7 +40,10 @@ public enum FlowValidator {
                     issues.append(.unknownParam(node: node.id, name: name))
                     continue
                 }
-                if !spec.accepts(node.params[name]!) { issues.append(.badParam(node: node.id, name: name)) }
+                // A legacy timer (`after`) keeps validating whatever its length; only a hold needs 1 min…24 h.
+                var checked = spec
+                if node.kind == KindID.state, name == "after", StateBehavior.of(node) != .hold { checked.durationRange = nil }
+                if !checked.accepts(node.params[name]!) { issues.append(.badParam(node: node.id, name: name)) }
             }
             for spec in kind.params where spec.required && node.params[spec.name] == nil {
                 issues.append(.missingParam(node: node.id, name: spec.name))

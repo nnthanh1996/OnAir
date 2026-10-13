@@ -43,7 +43,9 @@ final class Host {
     @ObservationIgnored private lazy var stateBehaviors = StateBehaviors(
         runner: flowRunner, feed: feed, memory: answerMemory,
         pending: { [hub] id in hub.pending.contains { FeedEngine.promptItemID($0.id) == id } },
-        realert: { [hub] in hub.realert($0) })
+        realert: { [hub] in hub.realert($0) },
+        prompt: { [hub] id in hub.pending.first { $0.id == id } },
+        answer: { [hub] id, option in _ = try? hub.answer(promptId: id, optionId: option) })
     /// Ranked activity for the phone. Built in `init`; it publishes through the router once
     /// that exists (after the Keychain unlock), and sends nothing before.
     @ObservationIgnored private(set) lazy var feed = FeedEngine(

@@ -34,6 +34,6 @@ public final class RepeatCounter: Sendable {
     private func key(by: String, _ event: FlowEvent) -> String? {
         let value = by == "sender" ? event.sender : (event.app ?? event.bundleID)
         guard let value = value?.lowercased(), !value.isEmpty else { return nil }
-        return SHA256.hash(data: Data((salt + by + "|" + value).utf8)).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: Data((salt + "\(event.scope)" + by + "|" + value).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
