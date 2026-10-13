@@ -62,6 +62,8 @@ public enum LinkCaption {
         case "cond.answered":
             guard let w = rule.duration("within") else { return "Answered before" }
             return "Answered before · \(Inspector.format(.duration(w)))"
+        case KindID.time:
+            return TimeWindow(rule).map { "Time window · \($0.caption)" }
         default: return nil
         }
     }

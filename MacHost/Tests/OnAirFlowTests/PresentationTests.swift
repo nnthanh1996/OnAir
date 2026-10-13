@@ -100,7 +100,7 @@ struct PresentationTests {
 
     @Test func summariesAreShortAndReadable() throws {
         let time = Node(kind: "cond.time", params: ["from": .int(22), "to": .int(7)])
-        #expect(Inspector.summary(for: time, kind: try #require(catalog["cond.time"])) == "From: 22 · To: 7")
+        #expect(Inspector.summary(for: time, kind: try #require(catalog["cond.time"])) == "Every day · 22:00–07:00")
         let words = Node(kind: "cond.keyword", params: ["words": .list(["deploy", "prod"])])
         #expect(Inspector.summary(for: words, kind: try #require(catalog["cond.keyword"])) == "Words: deploy, prod")
         let state = Node(kind: KindID.state, params: ["name": .string("Waiting"), "after": .duration(300)])
@@ -159,5 +159,45 @@ struct PresentationTests {
         #expect(caption(ab) == "Auto-allow")
         d.setTimer(ab, seconds: 300)
         #expect(caption(ab) == "Time passed · 5 min")
+    }
+
+    func timeNode(from: Int? = nil, to: Int? = nil, days: [String]? = nil) -> Node {
+        var p: [String: Param] = [:]
+        if let from { p["from"] = .int(from) }
+        if let to { p["to"] = .int(to) }
+        if let days { p["days"] = .list(days) }
+        return Node(kind: "cond.time", params: p)
+    }
+
+    @Test func timeWindowCaptionsReadInWords() throws {
+        func caption(_ n: Node) throws -> String { try #require(TimeWindow(n)).caption }
+        #expect(try caption(timeNode(from: 9, to: 18, days: ["mon", "tue", "wed", "thu", "fri"])) == "Weekdays · 09:00–18:00")
+        #expect(try caption(timeNode(days: ["sat", "sun"])) == "Weekends · all day")
+        #expect(try caption(timeNode(from: 22, to: 7)) == "Every day · 22:00–07:00")
+        #expect(try caption(timeNode(from: 9, to: 12, days: ["tue", "wed", "thu"])) == "Tue–Thu · 09:00–12:00")
+        #expect(try caption(timeNode(days: ["mon", "wed", "fri"])) == "Mon, Wed, Fri · all day")
+        #expect(try caption(timeNode(days: ["mon", "tue"])) == "Mon, Tue · all day")
+        #expect(try caption(timeNode(days: TimeWindow.dayNames)) == "Every day · all day")
+        #expect(try caption(timeNode()) == "Every day · all day")
+        // Order in the stored list does not matter.
+        #expect(try caption(timeNode(days: ["fri", "mon", "wed"])) == "Mon, Wed, Fri · all day")
+    }
+
+    @Test func timeWindowSummaryAndLinkCaptionUseTheCaption() throws {
+        let kind = try #require(Catalog.v1["cond.time"])
+        let n = timeNode(from: 9, to: 18, days: ["mon", "tue", "wed", "thu", "fri"])
+        #expect(Inspector.summary(for: n, kind: kind) == "Weekdays · 09:00–18:00")
+        // An invalid window keeps the generic per-setting text.
+        #expect(Inspector.summary(for: timeNode(from: 9), kind: kind) == "From: 9")
+
+        var d = FlowDraft.blank(scope: .approval, name: "x")
+        let t = d.flow.nodes[0].id
+        let a = d.addNode(KindID.state, at: CanvasPoint(x: 240, y: 40))!
+        d.addLink(from: t, to: a)
+        let ta = Link(from: t, port: "next", to: a, rule: nil).id
+        let rule = d.setRule(ta, kind: "cond.time")!
+        d.setParam(rule, "from", .int(22)); d.setParam(rule, "to", .int(7))
+        #expect(LinkCaption.text(for: d.links.links.first { $0.id == ta }!, in: d.flow, catalog: .v1)
+                == "IF Time window · Every day · 22:00–07:00")
     }
 }

@@ -52,3 +52,33 @@ public struct TimeWindow: Equatable, Sendable {
         return days?.contains(owner) ?? true
     }
 }
+
+extension TimeWindow {
+    /// "Weekdays · 09:00–18:00", "Weekends · all day", "Every day · 22:00–07:00".
+    public var caption: String { "\(daysText) · \(hoursText)" }
+
+    private var hoursText: String {
+        guard let hours else { return "all day" }
+        return String(format: "%02d:00–%02d:00", hours.from, hours.to)
+    }
+
+    private var daysText: String {
+        guard let days, days.count < 7 else { return "Every day" }
+        if days == Set(0...4) { return "Weekdays" }
+        if days == [5, 6] { return "Weekends" }
+        let names = Self.dayNames.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        var parts: [String] = []
+        var run: [Int] = []
+        func flush() {
+            if run.count >= 3 { parts.append("\(names[run[0]])–\(names[run[run.count - 1]])") }
+            else { parts += run.map { names[$0] } }
+            run = []
+        }
+        for d in days.sorted() {
+            if let last = run.last, d != last + 1 { flush() }
+            run.append(d)
+        }
+        flush()
+        return parts.joined(separator: ", ")
+    }
+}
