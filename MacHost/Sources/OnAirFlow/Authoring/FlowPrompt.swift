@@ -70,7 +70,7 @@ public enum FlowPrompt {
         case .bool: "yes or no"
         case .choice: "one of " + spec.choices.joined(separator: ", ")
         case .list: "words separated by commas"
-        case .duration: spec.durationRange.map { "seconds, \(Int($0.lowerBound)) to \(Int($0.upperBound)) seconds" } ?? "seconds"
+        case .duration: spec.durationRange.map { "seconds, \(Int($0.lowerBound)) to \(Int($0.upperBound))" } ?? "seconds"
         }
         return "\(spec.name) (\(type)\(spec.required ? "" : ", optional"))"
     }

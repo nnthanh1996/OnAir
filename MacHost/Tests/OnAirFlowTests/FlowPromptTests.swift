@@ -70,6 +70,6 @@ import Testing
         for needle in ["cond.repeated", "cond.command", "cond.answered", "behavior", "remindLater", "escalateTo"] {
             #expect(text.contains(needle), "\(needle)")
         }
-        #expect(text.contains("60 to 86400 seconds"))
+        #expect(text.contains("60 to 86400"))
     }
 }

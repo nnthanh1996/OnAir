@@ -57,9 +57,11 @@ struct StateInspectorView: View {
     /// Minutes in the UI, seconds in the flow; 1 min…24 h.
     private func minutes(_ title: String, _ name: String, _ node: Node) -> some View {
         let value = max(1, Int(((node.duration(name) ?? 60) / 60).rounded()))
+        let range = model.draft.catalog[KindID.state]?.params.first { $0.name == name }?.durationRange
+        let minMinutes = max(1, Int((range?.lowerBound ?? 60) / 60)), maxMinutes = Int((range?.upperBound ?? 86_400) / 60)
         return labelled(title) {
             Stepper(value: Binding(get: { value },
-                                   set: { model.setParam(id, name, .duration(Double($0) * 60)) }), in: 1...1440) {
+                                   set: { model.setParam(id, name, .duration(Double($0) * 60)) }), in: minMinutes...maxMinutes) {
                 Text("\(value) min")
             }
         }
@@ -69,7 +71,7 @@ struct StateInspectorView: View {
         labelled("Send to") {
             Picker("Send to", selection: Binding(
                 get: { node.choice("escalateTo") ?? "watch" },
-                set: { model.setParam(id, "escalateTo", $0 == "watch" ? nil : .choice($0)) })) {
+                set: { if $0 == "watch" { model.setParam(id, "escalateTo", nil) } })) {
                 Text("Watch").tag("watch")
                 Text("iPhone").tag("iphone").disabled(true)
             }

@@ -189,6 +189,13 @@ import Testing
                            links: [link("start", "a")])
         #expect(invalidMessages(noAfter) != nil)
 
+        let tinyAfter = spec(blocks: [block("a", "state.named", ["name": "Held", "behavior": "hold", "after": "5"])],
+                             links: [link("start", "a")])
+        #expect(throws: AuthoringFailure.badSetting(block: "a", name: "after",
+                                                    expected: "a number of seconds (60 to 86400 seconds)")) {
+            try tinyAfter.build()
+        }
+
         let shortWindow = spec(scope: .approval, blocks: [
             block("a", "cond.repeated", ["count": "3", "within": "30", "by": "app"]), block("x", "action.askOnWatch")],
             links: [link("start", "a"), link("a", "yes", "x")])

@@ -43,7 +43,7 @@ extension Catalog {
                           ParamSpec("answer", .choice, choices: ["allow", "deny", "any"])], ports: yesNo),
 
         NodeKind(id: KindID.state, title: "State", category: .state, scopes: both,
-                 params: [ParamSpec("name", .string), ParamSpec("after", .duration, required: false),
+                 params: [ParamSpec("name", .string), ParamSpec("after", .duration, required: false, seconds: 60...86_400),
                           ParamSpec("behavior", .choice, choices: behaviors, required: false),
                           ParamSpec("delay", .duration, required: false, seconds: 60...86_400),
                           ParamSpec("escalateTo", .choice, choices: ["watch", "iphone"], required: false)],
