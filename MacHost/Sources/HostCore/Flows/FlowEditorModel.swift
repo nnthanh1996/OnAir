@@ -96,6 +96,24 @@ public final class FlowEditorModel {
         edited()
     }
 
+    /// Sets what a state does, seeds the timing it needs and removes what it no longer uses.
+    /// A behavior that does not fit the flow's scope is ignored. The link's own timer (`after`)
+    /// is left alone unless the behavior needs one.
+    public func setBehavior(_ id: UUID, _ behavior: StateBehavior) {
+        guard behavior.scopes.contains(flow.scope), let node = flow.node(id), node.kind == KindID.state else { return }
+        setParam(id, "behavior", behavior == .none ? nil : .choice(behavior.rawValue))
+        switch behavior {
+        case .hold:
+            if node.duration("after") == nil { setParam(id, "after", .duration(900)) }
+            setParam(id, "delay", nil); setParam(id, "escalateTo", nil)
+        case .remember, .remindLater, .escalate:
+            if node.duration("delay") == nil { setParam(id, "delay", .duration(behavior == .remember ? 600 : 300)) }
+            if behavior != .escalate { setParam(id, "escalateTo", nil) }
+        case .none, .mute:
+            setParam(id, "delay", nil); setParam(id, "escalateTo", nil)
+        }
+    }
+
     public func rename(_ name: String) {
         draft.rename(name)
         isDirty = true

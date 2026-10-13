@@ -31,6 +31,12 @@ public enum FlowPrompt {
 
         \(section("Approval rules (scope approval)", scope: .approval, catalog: catalog))
 
+        A State may have a behavior: hold and mute only in notification rules; remember, remindLater and \
+        escalate only in approval rules. hold needs after; remember, remindLater and escalate need delay. \
+        escalateTo is optional and only "watch" works for now. Repeated, Command contains and Answered \
+        before are conditions; Answered before only checks a remembered answer, follow it with Auto-allow \
+        or Auto-deny to answer.
+
         How to answer:
         - Give the rule a short name.
         - Give each block a short unique key such as a, b, c. Never use the key "\(FlowSpec.startKey)" for a block.
@@ -64,7 +70,7 @@ public enum FlowPrompt {
         case .bool: "yes or no"
         case .choice: "one of " + spec.choices.joined(separator: ", ")
         case .list: "words separated by commas"
-        case .duration: "seconds"
+        case .duration: spec.durationRange.map { "seconds, \(Int($0.lowerBound)) to \(Int($0.upperBound)) seconds" } ?? "seconds"
         }
         return "\(spec.name) (\(type)\(spec.required ? "" : ", optional"))"
     }

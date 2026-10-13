@@ -170,19 +170,32 @@ struct NodeCardView: View {
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(kind?.title ?? node.kind)
-                    .font(.system(.callout, design: .rounded, weight: .semibold)).foregroundStyle(.white)
+                    .font(.system(.callout, design: .rounded, weight: .semibold)).foregroundStyle(.primary)
                 let summary = kind.map { Inspector.summary(for: node, kind: $0) } ?? ""
-                Text(summary.isEmpty ? " " : summary).font(.caption2).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                Text(BehaviorText.summary(for: node) ?? (summary.isEmpty ? " " : summary))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 12)
             .frame(width: CanvasGeometry.nodeWidth, height: CanvasGeometry.nodeHeight, alignment: .leading)
-            .background(tint.color.opacity(0.85), in: .rect(cornerRadius: 14))
+            .background(tint.color.opacity(0.35), in: .rect(cornerRadius: 14))
+            .skyGlass(in: .rect(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(selected ? Color.white : (lit ? Color.accentColor : Color.white.opacity(0.35)), lineWidth: selected || lit ? 3 : 1))
-            .overlay(alignment: .topTrailing) {
+                .strokeBorder(selected ? Color.accentColor : (lit ? Color.accentColor : Color.white.opacity(0.35)), lineWidth: selected || lit ? 3 : 1))
+            .shadow(color: .accentColor.opacity(selected ? 0.5 : 0), radius: 8)
+            .overlay(alignment: .topLeading) {
                 if !problems.isEmpty {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.yellow).padding(5)
                         .help(problems.map(\.message).joined(separator: "\n"))
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if let badge = BehaviorText.badge(for: node) {
+                    Text(badge)
+                        .font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(.primary)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .skyGlass(in: .capsule)
+                        .offset(x: -6, y: -8)
+                        .accessibilityLabel("Behavior: \(badge.capitalized)")
                 }
             }
             .gesture(

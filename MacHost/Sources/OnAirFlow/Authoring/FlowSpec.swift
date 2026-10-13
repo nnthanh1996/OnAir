@@ -167,7 +167,8 @@ public struct FlowSpec: Equatable, Sendable {
         case .bool: "yes or no"
         case .choice: "one of " + spec.choices.joined(separator: ", ")
         case .list: "words separated by commas"
-        case .duration: "a number of seconds"
+        case .duration:
+            "a number of seconds" + (spec.durationRange.map { " (\(Int($0.lowerBound)) to \(Int($0.upperBound)) seconds)" } ?? "")
         }
     }
 }

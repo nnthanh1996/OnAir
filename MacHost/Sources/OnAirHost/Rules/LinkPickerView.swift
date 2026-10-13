@@ -34,6 +34,7 @@ struct LinkPickerView: View {
                 }
             }
             .padding(14).frame(width: 290)
+            .skyGlass(in: .rect(cornerRadius: 18))
             .onAppear { tab = link.rule.flatMap { model.draft.catalog[$0.kind]?.category } == .action ? .action : .condition }
         }
     }
@@ -59,6 +60,10 @@ struct LinkPickerView: View {
             HStack {
                 Circle().fill(kind.tint.color).frame(width: 10, height: 10)
                 Text(kind.title).font(.system(.callout, design: .rounded, weight: .medium))
+                if Catalog.newKindIDs.contains(kind.id) {
+                    Text("NEW").font(.system(size: 9, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 6).padding(.vertical, 2).skyGlass(in: .capsule)
+                }
                 Spacer(minLength: 0)
                 if link.rule?.kind == kind.id { Image(systemName: "checkmark") }
             }

@@ -5,6 +5,8 @@ extension Catalog {
     static let riskLevels = ["low", "medium", "high"]
     static let sources = ["macApp", "terminal", "claudeCode", "otherAgent"]
     static let behaviors = ["none", "hold", "mute", "remember", "remindLater", "escalate"]
+    /// Conditions added in round 1; the link picker marks them NEW.
+    public static let newKindIDs: Set<String> = ["cond.repeated", "cond.command", "cond.answered"]
     private static let yesNo = ["yes", "no"]
     private static let both: Set<Flow.Scope> = [.feed, .approval]
 

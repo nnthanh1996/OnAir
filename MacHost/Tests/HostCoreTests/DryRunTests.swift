@@ -113,4 +113,14 @@ struct DryRunTests {
         #expect(result.rows.map(\.actions) == [["Auto-allow"], ["Ask on watch"], ["Ask on watch"]])
         #expect(result.matchedCount == 3)
     }
+
+    @Test func aHoldStateShowsItsNote() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification")
+        let s = b.add(KindID.state, ["name": .string("S"), "behavior": .choice("hold"), "after": .duration(900)])
+        b.link(t, to: s)
+        let result = DryRun.run(b.flow(scope: .feed), samples: [mail()])
+        #expect(result.rows[0].note == "Held; digest in 15 min")
+        #expect(result.rows[0].movesTo == "S")
+    }
 }

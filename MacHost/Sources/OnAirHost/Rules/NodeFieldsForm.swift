@@ -58,7 +58,7 @@ struct NodeFieldsForm: View {
                     }))
                     .textFieldStyle(.roundedBorder)
             case .duration:
-                durationRow(node, field)
+                durationRow(node, field, kind)
             }
         }
     }
@@ -78,7 +78,8 @@ struct NodeFieldsForm: View {
 
     /// Minutes in the UI, seconds in the flow. An optional duration has a switch to turn it on.
     @ViewBuilder
-    private func durationRow(_ node: Node, _ field: InspectorField) -> some View {
+    private func durationRow(_ node: Node, _ field: InspectorField, _ kind: NodeKind) -> some View {
+        let maxMinutes = kind.params.first { $0.name == field.name }?.durationRange.map { Int($0.upperBound / 60) } ?? 1440
         let seconds = node.duration(field.name)
         if !field.required {
             Toggle("Use timeout", isOn: Binding(
@@ -88,7 +89,7 @@ struct NodeFieldsForm: View {
         if let seconds {
             Stepper(value: Binding(
                 get: { max(1, Int((seconds / 60).rounded())) },
-                set: { model.setParam(node.id, field.name, .duration(Double($0) * 60)) }), in: 1...1440) {
+                set: { model.setParam(node.id, field.name, .duration(Double($0) * 60)) }), in: 1...maxMinutes) {
                 Text("\(max(1, Int((seconds / 60).rounded()))) min")
             }
         }

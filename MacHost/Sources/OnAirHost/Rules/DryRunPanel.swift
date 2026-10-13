@@ -47,13 +47,14 @@ struct DryRunPanel: View {
     }
 
     private func outcome(_ row: DryRunRow) -> String {
-        if let state = row.movesTo { return "Moves to state “\(state)”" }
+        if let state = row.movesTo { return ["Moves to state “\(state)”", row.note].compactMap { $0 }.joined(separator: " · ") }
         return row.actions.isEmpty ? "No change" : row.actions.joined(separator: ", ")
     }
 
     private var footnote: String {
-        model.flow.scope == .feed
+        (model.flow.scope == .feed
             ? "Tried on the notifications OnAir holds now. Items an enabled rule already muted are not shown. Nothing is done."
-            : "Tried on made-up requests at each risk level. Nothing is done."
+            : "Tried on made-up requests at each risk level. Nothing is done.")
+            + " Repeated, Command contains and Answered before need history, so they show as not matched here."
     }
 }

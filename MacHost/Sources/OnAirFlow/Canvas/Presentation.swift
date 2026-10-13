@@ -40,6 +40,7 @@ public enum Palette {
 public enum LinkCaption {
     public static func text(for link: Link, in flow: Flow, catalog: Catalog) -> String {
         if let rule = link.rule, let kind = catalog[rule.kind] {
+            if let special = special(rule) { return "IF \(special)" }
             let values = Inspector.valueText(for: rule, kind: kind)
             let body = values.isEmpty ? kind.title : "\(kind.title) \(values)"
             return kind.category == .condition ? "IF \(body)" : body
@@ -48,5 +49,20 @@ public enum LinkCaption {
             return "Time passed · " + Inspector.format(.duration(after))
         }
         return "Choose…"
+    }
+
+    private static func special(_ rule: Node) -> String? {
+        switch rule.kind {
+        case "cond.repeated":
+            guard let n = rule.int("count"), let w = rule.duration("within") else { return "Repeated" }
+            return "Repeated · \(n) in \(Inspector.format(.duration(w)))"
+        case "cond.command":
+            guard let words = rule.list("words"), !words.isEmpty else { return "Command contains" }
+            return "Command contains " + words.map { "'\($0)'" }.joined(separator: ", ")
+        case "cond.answered":
+            guard let w = rule.duration("within") else { return "Answered before" }
+            return "Answered before · \(Inspector.format(.duration(w)))"
+        default: return nil
+        }
     }
 }

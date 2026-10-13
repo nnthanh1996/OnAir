@@ -39,6 +39,8 @@ public struct DryRunRow: Identifiable, Equatable {
     public let actions: [String]
     /// The name of the state the item would move into, when the flow ends in one.
     public let movesTo: String?
+    /// What a state behavior would do, in words; nothing is done.
+    public let note: String?
     /// The blocks the run passed through, for highlighting on the canvas.
     public let visited: Set<UUID>
 }
@@ -71,6 +73,7 @@ public enum DryRun {
             return DryRunRow(id: sample.id, label: sample.label, matched: outcome.matched, trace: outcome.trace,
                              actions: outcome.actions.map { Inspector.describe($0, catalog: catalog) },
                              movesTo: outcome.newState.flatMap { flow.node($0)?.string("name") },
+                             note: outcome.newState.flatMap { flow.node($0) }.flatMap(BehaviorText.note(for:)),
                              visited: Set(outcome.trace.map(\.node)))
         }
         return DryRunResult(rows: rows, problem: nil, matchedCount: rows.filter(\.matched).count)
