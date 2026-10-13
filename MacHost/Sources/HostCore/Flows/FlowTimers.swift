@@ -58,7 +58,8 @@ public final class FlowTimers {
             if !item.advanced, let after = node.duration("after"), t >= item.since.addingTimeInterval(after) {
                 // Dropped before advancing, so an item that lands in a new state can be tracked again.
                 tracked[id] = nil
-                let elapsed = t.timeIntervalSince(entry.since)
+                // Measured from the same start as the deadline, so the engine's own `after` check agrees.
+                let elapsed = t.timeIntervalSince(item.since)
                 onAdvance(id, runner.advance(itemID: id, event: item.event, elapsed: elapsed))
             } else if tracked[id] != nil {
                 tracked[id] = item

@@ -8,6 +8,7 @@ struct FlowTimersTests {
     @MainActor final class Recorder {
         var pending: Set<String> = ["p1"]
         var advanced: [String] = []
+        var decisions: [FlowRunner.Decision?] = []
         var due: [(String, StateBehavior)] = []
         var entered: [(String, UUID?)] = []
     }
@@ -23,11 +24,12 @@ struct FlowTimersTests {
     }
 
     /// Same shape as `FlowRunnerTests.runner`: the state file sits next to the flows file.
-    private func runner(_ flows: [Flow]) throws -> (FlowRunner, URL) {
+    private func runner(_ flows: [Flow], clock: FlowClock? = nil) throws -> (FlowRunner, URL) {
         let url = flowTestURL()
         let store = FlowStore(url: url)
         for f in flows { try store.save(f); try store.enable(f.id, confirmingRisk: true) }
-        let states = FlowStateStore(url: url.deletingLastPathComponent().appending(path: "flow-state.json"))
+        let stateURL = url.deletingLastPathComponent().appending(path: "flow-state.json")
+        let states = clock.map { c in FlowStateStore(url: stateURL, now: { c.now }) } ?? FlowStateStore(url: stateURL)
         return (FlowRunner(store: store, states: states), url)
     }
 
@@ -40,13 +42,18 @@ struct FlowTimersTests {
         return (b.flow(scope: .approval), s)
     }
 
-    private func setup(_ params: [String: Param], _ clock: FlowClock) throws -> Setup {
-        let (flow, node) = stateFlow(params)
-        let (runner, url) = try runner([flow])
+    private func setup(_ params: [String: Param], _ clock: FlowClock, timeout: Bool = false) throws -> Setup {
+        var (flow, node) = stateFlow(params)
+        if timeout {
+            let ask = Node(id: UUID(), kind: "action.askOnWatch", params: [:], x: 0, y: 0)
+            flow.nodes.append(ask)
+            flow.edges.append(Edge(from: node, port: "timeout", to: ask.id))
+        }
+        let (runner, url) = try runner([flow], clock: clock)
         let timers = FlowTimers(runner: runner, now: { clock.now })
         let rec = Recorder()
         timers.isPending = { rec.pending.contains($0) }
-        timers.onAdvance = { id, _ in rec.advanced.append(id) }
+        timers.onAdvance = { id, d in rec.advanced.append(id); rec.decisions.append(d) }
         timers.onDue = { id, behavior, _ in rec.due.append((id, behavior)) }
         let event = FlowEvent(scope: .approval, source: "terminal")
         runner.states.set(flow: flow.id, node: node, for: "p1")
@@ -63,6 +70,17 @@ struct FlowTimersTests {
         #expect(s.rec.advanced == ["p1"])
         #expect(s.runner.states.entry(for: "p1") == nil)
         s.timers.tick(); #expect(s.rec.advanced == ["p1"]) // once
+    }
+
+    @Test func stateTimerFollowsTheTimeoutLink() throws {
+        let clock = FlowClock()
+        let s = try setup(["after": .duration(300)], clock, timeout: true)
+        defer { removeFlowTestDir(s.url) }
+        clock.advance(299); s.timers.tick(); #expect(s.rec.advanced.isEmpty)
+        clock.advance(2); s.timers.tick()
+        #expect(s.rec.decisions.count == 1)
+        #expect(s.rec.decisions.first??.outcome.actions.map(\.kind) == ["action.askOnWatch"])
+        #expect(s.runner.states.entry(for: "p1") == nil)
     }
 
     @Test func remindFiresOnceWhilePending() throws {
