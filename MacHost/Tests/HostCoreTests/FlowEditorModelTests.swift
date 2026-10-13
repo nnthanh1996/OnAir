@@ -369,4 +369,64 @@ struct FlowEditorModelTests {
         #expect(m.flow.node(s)?.choice("behavior") == nil)
         #expect(m.flow.node(s)?.duration("after") == nil)
     }
+
+    // 5. Editor day chips
+    @Test func dayChipsToggleInOrderAndAnEmptySelectionOmitsTheParam() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        let id = try #require(m.addNode("cond.time"))
+        m.toggleDay(id, "wed"); m.toggleDay(id, "mon")
+        #expect(m.flow.node(id)?.list("days") == ["mon", "wed"])
+        m.toggleDay(id, "wed")
+        #expect(m.flow.node(id)?.list("days") == ["mon"])
+        m.toggleDay(id, "mon")
+        #expect(m.flow.node(id)?.params["days"] == nil)
+        m.toggleDay(id, "monday")                     // unknown name: ignored
+        #expect(m.flow.node(id)?.params["days"] == nil)
+        #expect(!m.report.issues.contains(.badParam(node: id, name: "days")))
+    }
+
+    @Test func allDayRemovesHoursAndUntickingItSeedsWorkingHours() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        let id = try #require(m.addNode("cond.time"))
+        #expect(m.flow.node(id)?.int("from") == nil)          // a new block is all day
+        m.setAllDay(id, false)
+        #expect(m.flow.node(id)?.int("from") == 9)
+        #expect(m.flow.node(id)?.int("to") == 18)
+        m.setParam(id, "from", .int(7))
+        m.setAllDay(id, false)                                // already set: unchanged
+        #expect(m.flow.node(id)?.int("from") == 7)
+        m.setAllDay(id, true)
+        #expect(m.flow.node(id)?.int("from") == nil)
+        #expect(m.flow.node(id)?.int("to") == nil)
+    }
+
+    @Test func theDayControlsIgnoreOtherBlocks() throws {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        let id = try #require(m.addNode("cond.risk"))
+        m.toggleDay(id, "mon"); m.setAllDay(id, false)
+        #expect(m.flow.node(id)?.params["days"] == nil)
+        #expect(m.flow.node(id)?.params["from"] == nil)
+    }
+
+    @Test func pretendingATimeIsNotAnEditAndIsPassedToTheDryRun() throws {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification")
+        let c = b.add("cond.time", ["days": .list(["sat", "sun"])])
+        let a = b.add("action.mute")
+        b.link(t, to: c); b.link(c, "yes", to: a)
+        let sample = DryRunSample(id: "x", label: "Mail · Hi",
+                                  event: FlowEvent(scope: .feed, source: "macApp", app: "Mail", text: "Hi"))
+        let (m, _, url) = make(b.flow(scope: .feed, name: "Weekends"), samples: [sample]); defer { removeFlowTestDir(url) }
+        #expect(m.hasTimeWindow)
+        let saturday = Calendar.current.date(from: DateComponents(year: 1970, month: 1, day: 10, hour: 12))!
+        let monday = Calendar.current.date(from: DateComponents(year: 1970, month: 1, day: 5, hour: 12))!
+        m.pretendDate = saturday
+        m.runDryRun()
+        #expect(m.dryRun?.rows[0].matched == true)
+        m.pretendDate = monday
+        m.runDryRun()
+        #expect(m.dryRun?.rows[0].matched == false)
+        #expect(!m.isDirty)
+        #expect(m.flow.node(c)?.params == ["days": .list(["sat", "sun"])])   // the rule itself is unchanged
+    }
 }

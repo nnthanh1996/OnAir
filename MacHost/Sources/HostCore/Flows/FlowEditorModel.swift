@@ -39,6 +39,9 @@ public final class FlowEditorModel {
     public var selectedSample: String?
     /// Optional app name for approval what-ifs.
     public var whatIfApp = ""
+    /// Dry runs treat every event as having happened at this time. Nil = the events' own times.
+    /// Not part of the rule: setting it is not an edit.
+    public var pretendDate: Date?
 
     @ObservationIgnored private let store: FlowStore
     @ObservationIgnored private let feedSamples: () -> [DryRunSample]
@@ -94,6 +97,28 @@ public final class FlowEditorModel {
     public func setParam(_ node: UUID, _ name: String, _ value: Param?) {
         draft.setParam(node, name, value)
         edited()
+    }
+
+    public var hasTimeWindow: Bool { flow.nodes.contains { $0.kind == KindID.time } }
+
+    /// Switches one weekday on or off for a Time window. Days are stored in week order; with none
+    /// left the setting is removed (an empty list would be invalid).
+    public func toggleDay(_ id: UUID, _ day: String) {
+        guard let node = flow.node(id), node.kind == KindID.time, TimeWindow.dayNames.contains(day) else { return }
+        var days = Set(node.list("days") ?? [])
+        if !days.insert(day).inserted { days.remove(day) }
+        let ordered = TimeWindow.dayNames.filter(days.contains)
+        setParam(id, "days", ordered.isEmpty ? nil : .list(ordered))
+    }
+
+    /// "All day" removes the hours; turning it off starts from working hours.
+    public func setAllDay(_ id: UUID, _ allDay: Bool) {
+        guard let node = flow.node(id), node.kind == KindID.time else { return }
+        if allDay {
+            setParam(id, "from", nil); setParam(id, "to", nil)
+        } else if node.int("from") == nil, node.int("to") == nil {
+            setParam(id, "from", .int(9)); setParam(id, "to", .int(18))
+        }
     }
 
     /// Sets what a state does, seeds the timing it needs and removes what it no longer uses.
@@ -212,7 +237,8 @@ public final class FlowEditorModel {
         let samples = draft.flow.scope == .feed
             ? feedSamples()
             : DryRunSample.approvalWhatIfs(app: app.isEmpty ? nil : app, catalog: draft.catalog)
-        let result = DryRun.run(draft.flow, samples: samples, catalog: draft.catalog)
+        let result = DryRun.run(draft.flow, samples: samples, catalog: draft.catalog,
+                               pretendNow: pretendDate)
         dryRun = result
         selectedSample = result.rows.first { $0.matched }?.id ?? result.rows.first?.id
     }

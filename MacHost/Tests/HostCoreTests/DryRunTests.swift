@@ -123,4 +123,25 @@ struct DryRunTests {
         #expect(result.rows[0].note == "Held; digest in 15 min")
         #expect(result.rows[0].movesTo == "S")
     }
+
+    // 9. Pretend date
+    @Test func aPretendDateFlipsTheTimeWindowOutcomeWithoutTouchingTheFlow() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification")
+        let c = b.add("cond.time", ["from": .int(9), "to": .int(18),
+                                     "days": .list(["mon", "tue", "wed", "thu", "fri"])])
+        let m = b.add("action.mute")
+        b.link(t, to: c); b.link(c, "yes", to: m)
+        let flow = b.flow(scope: .feed, name: "Work hours")
+        func date(day: Int, hour: Int) -> Date {   // 1970-01-05 is a Monday, in the Mac's own calendar
+            Calendar.current.date(from: DateComponents(year: 1970, month: 1, day: 5 + day, hour: hour))!
+        }
+        let monday = DryRun.run(flow, samples: [mail()], pretendNow: date(day: 0, hour: 10))
+        let sunday = DryRun.run(flow, samples: [mail()], pretendNow: date(day: 6, hour: 10))
+        #expect(monday.rows[0].matched)
+        #expect(monday.rows[0].actions == ["Mute"])
+        #expect(!sunday.rows[0].matched)
+        // Without a pretend date nothing changes: the same call twice gives the same result.
+        #expect(DryRun.run(flow, samples: [mail()]) == DryRun.run(flow, samples: [mail()]))
+    }
 }

@@ -11,6 +11,13 @@ public struct DryRunSample: Identifiable {
         self.id = id; self.label = label; self.event = event
     }
 
+    /// The same sample as if it happened at `date`.
+    func moved(to date: Date) -> DryRunSample {
+        var e = event
+        e.date = date
+        return DryRunSample(id: id, label: label, event: e)
+    }
+
     /// A current feed item, labelled "App · Title". The label is shown on screen only.
     static func feed(_ item: RankedItem) -> DryRunSample {
         let e = item.event
@@ -55,7 +62,8 @@ public struct DryRunResult: Equatable {
 public enum DryRun {
     /// Replays `samples` through `flow` with the real engine and no stored state. Performs no
     /// action and reads nothing from disk.
-    public static func run(_ flow: Flow, samples: [DryRunSample], catalog: Catalog = .v1) -> DryRunResult {
+    public static func run(_ flow: Flow, samples: [DryRunSample], catalog: Catalog = .v1,
+                           pretendNow: Date? = nil) -> DryRunResult {
         let report = FlowValidator.validate(flow, catalog: catalog)
         guard report.isValid else {
             // Only point at the canvas when a block is actually highlighted there.
@@ -68,7 +76,8 @@ public enum DryRun {
             return DryRunResult(rows: [], problem: "Nothing to try yet: no recent notifications", matchedCount: 0)
         }
         let engine = Engine(catalog: catalog)
-        let rows = samples.map { sample -> DryRunRow in
+        let rows = samples.map { original -> DryRunRow in
+            let sample = pretendNow.map(original.moved(to:)) ?? original
             let outcome = engine.run(flow, event: sample.event, state: nil)
             return DryRunRow(id: sample.id, label: sample.label, matched: outcome.matched, trace: outcome.trace,
                              actions: outcome.actions.map { Inspector.describe($0, catalog: catalog) },
