@@ -20,6 +20,7 @@ struct DryRunPanel: View {
                                 .onSubmit { model.runDryRun() }
                         }
                     }
+                    if model.hasTimeWindow { pretendRow }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(result.rows) { row in
@@ -46,6 +47,21 @@ struct DryRunPanel: View {
         }
     }
 
+    /// Lets a Time window rule be tried at another moment. Each change re-runs the dry run so the
+    /// rows below never describe a different time than the picker shows.
+    private var pretendRow: some View {
+        HStack {
+            DatePicker("Pretend it's", selection: Binding(
+                get: { model.pretendDate ?? Date() },
+                set: { model.pretendDate = $0; model.runDryRun() }),
+                       displayedComponents: [.date, .hourAndMinute])
+                .font(.caption)
+            if model.pretendDate != nil {
+                Button("Use real time") { model.pretendDate = nil; model.runDryRun() }.buttonStyle(.glass)
+            }
+        }
+    }
+
     private func outcome(_ row: DryRunRow) -> String {
         if let state = row.movesTo { return ["Moves to state “\(state)”", row.note].compactMap { $0 }.joined(separator: " · ") }
         return row.actions.isEmpty ? "No change" : row.actions.joined(separator: ", ")
@@ -56,5 +72,6 @@ struct DryRunPanel: View {
             ? "Tried on the notifications OnAir holds now. Items an enabled rule already muted are not shown. Nothing is done."
             : "Tried on made-up requests at each risk level. Nothing is done.")
             + " Repeated, Command contains and Answered before need history, so they show as not matched here."
+            + (model.pretendDate == nil ? "" : " Times are set to the pretend date.")
     }
 }

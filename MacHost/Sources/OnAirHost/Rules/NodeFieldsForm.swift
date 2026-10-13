@@ -13,7 +13,11 @@ struct NodeFieldsForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(Inspector.fields(for: kind), id: \.name) { fieldRow(node, $0, kind) }
+            if kind.id == KindID.time {
+                TimeWindowForm(model: model, node: node)
+            } else {
+                ForEach(Inspector.fields(for: kind), id: \.name) { fieldRow(node, $0, kind) }
+            }
         }
     }
 
