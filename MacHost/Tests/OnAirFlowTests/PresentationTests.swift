@@ -60,8 +60,8 @@ struct PresentationTests {
         #expect(words.first?.control == .tags)
 
         let state = Inspector.fields(for: try #require(catalog[KindID.state]))
-        #expect(state.map(\.control) == [.text, .duration])
-        #expect(state.map(\.required) == [true, false])
+        #expect(state.map(\.control) == [.text, .duration, .picker(Catalog.behaviors), .duration, .picker(["watch", "iphone"])])
+        #expect(state.map(\.required) == [true, false, false, false, false])
 
         #expect(Inspector.fields(for: try #require(catalog["action.pin"])).isEmpty)
     }
