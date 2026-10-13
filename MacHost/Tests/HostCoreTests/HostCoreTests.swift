@@ -118,11 +118,36 @@ struct LocalSocketTests {
     let path = FileManager.default.temporaryDirectory
         .appending(path: "wc-\(UUID().uuidString.prefix(8))/host.sock").path(percentEncoded: false)
 
-    func withServer(_ body: (LocalSocketServer) async throws -> Void) async throws {
-        let server = LocalSocketServer(hub: hub, activity: activity, path: path)
+    final class Recorder { var requests: [NotifyRequest] = [] }
+    let recorder = Recorder()
+
+    func withServer(requestTimeout: Duration = LocalSocket.requestTimeout, maxConnections: Int = LocalSocket.maxConnections,
+                    _ body: (LocalSocketServer) async throws -> Void) async throws {
+        let server = LocalSocketServer(hub: hub, activity: activity, path: path, requestTimeout: requestTimeout,
+                                       maxConnections: maxConnections) { [recorder] request, _ in
+            recorder.requests.append(request)
+        }
         try await server.start()
         defer { server.stop() }
         try await body(server)
+    }
+
+    @Test func notifyIsDelivered() async throws {
+        try await withServer { _ in
+            let ack = try await LocalSocketClient.notify(
+                NotifyRequest(title: "Claude needs you", body: "Permission", level: .attention), path: path)
+            #expect(ack.ok)
+            #expect(recorder.requests.map(\.title) == ["Claude needs you"])
+            #expect(recorder.requests.first?.level == .attention)
+        }
+    }
+
+    @Test func invalidNotifyIsRejected() async throws {
+        try await withServer { _ in
+            let ack = try await LocalSocketClient.notify(NotifyRequest(title: "  "), path: path)
+            #expect(!ack.ok)
+            #expect(recorder.requests.isEmpty)
+        }
     }
 
     @Test func socketIsOwnerOnly() async throws {
@@ -197,6 +222,49 @@ struct LocalSocketTests {
             }.value
             #expect(!ack.ok)
             #expect(!activity.isWorking)
+        }
+    }
+
+    @Test func silentClientIsClosedAfterTheRequestTimeout() async throws {
+        try await withServer(requestTimeout: .milliseconds(200)) { server in
+            let connection = NWConnection(to: .unix(path: path), using: .tcp)
+            defer { connection.cancel() }
+            try await connection.ready()
+            #expect(await eventually { server.openConnections == 1 })
+            let started = ContinuousClock.now
+            await #expect(throws: (any Error).self) { _ = try await connection.receiveLine() }
+            #expect(ContinuousClock.now - started < .seconds(3))
+            #expect(await eventually { server.openConnections == 0 })
+        }
+    }
+
+    @Test func askOutlivesTheRequestTimeout() async throws {
+        try await withServer(requestTimeout: .milliseconds(200)) { _ in
+            let path = self.path
+            let client = Task.detached { try await LocalSocketClient.ask(AskRequest(title: "Deploy?"), path: path) }
+            #expect(await eventually { !hub.pending.isEmpty })
+            try await Task.sleep(for: .milliseconds(600))
+            #expect(hub.pending.count == 1)
+            _ = try hub.answer(promptId: hub.pending[0].id, optionId: "1")
+            #expect(try await client.value.status == .answered)
+        }
+    }
+
+    @Test func connectionsBeyondTheCapAreRefused() async throws {
+        try await withServer(maxConnections: 1) { server in
+            let path = self.path
+            let held = NWConnection(to: .unix(path: path), using: .tcp)
+            try await held.ready()
+            #expect(await eventually { server.openConnections == 1 })
+            await #expect(throws: (any Error).self) {
+                try await Task.detached { try await LocalSocketClient.notify(NotifyRequest(title: "x"), path: path) }.value
+            }
+            #expect(recorder.requests.isEmpty)
+
+            held.cancel()
+            #expect(await eventually { server.openConnections == 0 })
+            let ack = try await Task.detached { try await LocalSocketClient.notify(NotifyRequest(title: "y"), path: path) }.value
+            #expect(ack.ok && recorder.requests.map(\.title) == ["y"])
         }
     }
 

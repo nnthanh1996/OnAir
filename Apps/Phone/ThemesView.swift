@@ -54,6 +54,8 @@ struct ThemesView: View {
                         .foregroundStyle(preview.ink)
                 }
                 .environment(\.skyStyle, preview) // the window shows the theme's own sky
+                // Only the chosen window moves: a grid of live skies under glass costs a frame budget.
+                .environment(\.weatherPaused, !selected)
                 VStack(spacing: 3) {
                     HStack(spacing: 6) {
                         Text(theme.name).font(.headline).lineLimit(1)
@@ -87,16 +89,24 @@ struct ThemesView: View {
     /// Imports a theme file; themes also install by opening a .onairtheme from Files, AirDrop or Messages.
     private var addCard: some View {
         Button { importing = true } label: {
-            VStack(spacing: 8) {
-                Image(systemName: "plus.circle").font(.title)
-                Text("Add a theme").font(.headline)
-                Text("Open an .onairtheme file").font(.caption).opacity(0.8)
-                    .multilineTextAlignment(.center)
+            // Laid out like a theme card (an empty window, then two lines), so the row lines up.
+            VStack(spacing: 12) {
+                Image(systemName: "plus")
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 60, height: 80) // Porthole(width: 60)
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                VStack(spacing: 3) {
+                    Text("Add a theme").font(.headline).lineLimit(1)
+                    Text("Open an .onairtheme file").font(.caption).opacity(0.8)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 168)
-            .padding(10)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 18)
+            .padding(.horizontal, 10)
             .background(RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .strokeBorder(.white.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
+            .inkShade() // no glass behind it, and it often sits on the pale cloud bank
         }
         .buttonStyle(.plain)
     }

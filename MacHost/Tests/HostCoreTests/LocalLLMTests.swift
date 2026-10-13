@@ -123,7 +123,7 @@ struct AgentSettingsTests {
     let settings = AgentSettings(defaults: UserDefaults(suiteName: "wc-test-\(UUID().uuidString)")!)
 
     @Test func defaultsToAppleIntelligence() throws {
-        guard case .planner(.appleIntelligence) = try settings.brain() else { Issue.record("expected Apple Intelligence"); return }
+        guard case .appleIntelligence = try settings.backend() else { Issue.record("expected Apple Intelligence"); return }
     }
 
     @Test(arguments: ["http://127.0.0.1:11434", "http://localhost:1234", "http://[::1]:8080"])
@@ -131,7 +131,7 @@ struct AgentSettingsTests {
         settings.kind = .local
         settings.baseURL = url
         settings.model = "glm4"
-        guard case .planner(.local(let backend)) = try settings.brain() else { Issue.record("expected local"); return }
+        guard case .local(let backend) = try settings.backend() else { Issue.record("expected local"); return }
         #expect(backend.model == "glm4")
     }
 
@@ -139,24 +139,27 @@ struct AgentSettingsTests {
         settings.kind = .local
         settings.baseURL = "http://192.168.1.20:11434"
         settings.model = "deepseek-r1:8b"
-        #expect(throws: AgentSettings.Problem.notLocal("192.168.1.20")) { try settings.brain() }
+        #expect(throws: AgentSettings.Problem.notLocal("192.168.1.20")) { try settings.backend() }
         settings.allowNonLocalServer = true
-        #expect(throws: Never.self) { try settings.brain() }
+        #expect(throws: Never.self) { try settings.backend() }
     }
 
     @Test func badURLAndMissingModelAreReported() {
         settings.kind = .local
         settings.baseURL = "ftp://127.0.0.1"
         settings.model = "x"
-        #expect(throws: AgentSettings.Problem.invalidURL) { try settings.brain() }
+        #expect(throws: AgentSettings.Problem.invalidURL) { try settings.backend() }
         settings.baseURL = "http://127.0.0.1:11434"
         settings.model = "  "
-        #expect(throws: AgentSettings.Problem.noModel) { try settings.brain() }
+        #expect(throws: AgentSettings.Problem.noModel) { try settings.backend() }
     }
 
-    @Test func openClawIsItsOwnBrain() throws {
-        settings.kind = .openClaw
-        guard case .openClaw = try settings.brain() else { Issue.record("expected OpenClaw"); return }
+    @Test func savedOpenClawLoadsAsAppleIntelligence() throws {
+        let defaults = UserDefaults(suiteName: "wc-test-\(UUID().uuidString)")!
+        defaults.set("openClaw", forKey: "agent.kind")
+        guard case .appleIntelligence = try AgentSettings(defaults: defaults).backend() else {
+            Issue.record("expected Apple Intelligence"); return
+        }
     }
 
     @Test func choicesPersist() {

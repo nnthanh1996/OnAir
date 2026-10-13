@@ -11,7 +11,7 @@ struct PairRequestView: View {
 
     let deviceName: String
     /// What the device says it is; names it in the prompt.
-    var role: DeviceRole = .watch
+    let role: DeviceRole
     /// When the request is denied automatically; nil shows no countdown.
     let deadline: Date?
     /// How long the Mac waits in all, for the countdown bar.

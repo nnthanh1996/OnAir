@@ -47,7 +47,17 @@ public struct FeedCache: Codable, Sendable, Equatable {
     /// Takes a snapshot from the Mac. Strictly newer versions replace the feed; an equal one
     /// never does; an older one only once `restartWindow` has passed since the last snapshot
     /// (the Mac restarted and its counter began again).
-    public mutating func apply(version: Int, items: [FeedItem], now: Date) {
+    ///
+    /// `firstOfConnection`: the first snapshot after a (re)connect is the Mac's current state and
+    /// always replaces the feed, whatever its version (the Mac may have restarted and begun
+    /// counting again; frames are signed and replay-checked, so it can't be a stale one).
+    public mutating func apply(version: Int, items: [FeedItem], now: Date, firstOfConnection: Bool = false) {
+        guard !firstOfConnection else {
+            self.version = version
+            self.items = items
+            asOf = now
+            return
+        }
         let newer = version > self.version
         let restarted = version != self.version && now.timeIntervalSince(asOf) > Self.restartWindow
         guard newer || restarted else { return }

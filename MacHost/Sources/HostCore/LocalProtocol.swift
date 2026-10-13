@@ -7,6 +7,43 @@ public enum LocalRequest: Codable, Sendable, Equatable {
     case ask(AskRequest)
     /// `onair activity`: answered at once with an `ActivityAck`.
     case activity(ActivityReport)
+    /// `onair notify`: a one-way message for the feed, answered at once with an `ActivityAck`.
+    case notify(NotifyRequest)
+    /// `onair mcp`: the agent-sourced part of the feed, answered with a `FeedReply`.
+    case feed
+}
+
+public struct FeedReply: Codable, Sendable, Equatable {
+    public var items: [FeedItem]
+    public init(items: [FeedItem]) { self.items = items }
+}
+
+/// A one-way message from a tool (e.g. a Claude Code hook) that needs no answer.
+public struct NotifyRequest: Codable, Sendable, Equatable {
+    public enum Level: String, Codable, Sendable { case info, attention }
+
+    public var title: String
+    public var body: String?
+    /// `attention` ranks above routine updates: something is waiting on the user.
+    public var level: Level
+    /// Bundle id of the app that sent it, so the feed can show its icon.
+    public var appBundleID: String?
+
+    public init(title: String, body: String? = nil, level: Level = .info, appBundleID: String? = nil) {
+        self.title = title
+        self.body = body
+        self.level = level
+        self.appBundleID = appBundleID
+    }
+
+    /// Why the request is unusable, or nil when it can be delivered.
+    public var problem: String? {
+        guard (1...200).contains(title.trimmingCharacters(in: .whitespacesAndNewlines).count) else {
+            return "title must be 1–200 characters"
+        }
+        guard (body?.count ?? 0) <= 1000 else { return "body must be at most 1000 characters" }
+        return nil
+    }
 }
 
 /// An agent reporting that it started or finished working.

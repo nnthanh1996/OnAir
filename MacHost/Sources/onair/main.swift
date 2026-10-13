@@ -2,24 +2,6 @@ import Foundation
 import HostCore
 import OnAirKit
 
-let usage = """
-    usage: onair ask <title> [--body <text>] [--options "A,B,…"] [--timeout <seconds>] [--risk low|medium|high] [--app <bundle id>]
-           onair activity working|idle [--id <key>] [--app <bundle id>]
-
-    ask: asks the question on your Apple Watch and prints the chosen option.
-      Default options are "Approve,Deny"; put the affirmative option first.
-      Exit status: 0 first option chosen, 3 another option chosen,
-                   2 expired or cancelled, 1 error.
-
-    activity: tells the watch an agent started or finished working (it shows the
-      working screen while any agent is working). Give each concurrent agent its own --id. A
-      "working" report lapses after 10 minutes unless repeated. For Claude Code,
-      call it from hooks: UserPromptSubmit → working, Stop → idle.
-
-    --app: the app whose icon the watch shows, e.g. com.anthropic.claudefordesktop.
-      Defaults to the app this command runs in (Terminal, VS Code, …).
-    """
-
 /// macOS sets this for every process launched from inside an app (Terminal, iTerm, VS Code, …).
 let hostApp = ProcessInfo.processInfo.environment["__CFBundleIdentifier"]
 
@@ -28,74 +10,86 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-var args = Array(CommandLine.arguments.dropFirst())
-guard args.count >= 2 else { fail(usage) }
+/// Serialises replies so two finishing at once never interleave on stdout.
+actor LineWriter {
+    private let handle: FileHandle
+    init(_ handle: FileHandle) { self.handle = handle }
+    func write(_ data: Data) { handle.write(data + Data("\n".utf8)) }
+}
 
-if args[0] == "activity" {
-    args.removeFirst()
-    let working: Bool
-    switch args.removeFirst() {
-    case "working": working = true
-    case "idle": working = false
-    default: fail(usage)
+func unreachable(_ error: Error) -> Never {
+    fail("onair: cannot reach OnAir at \(LocalSocket.defaultPath). Is it running? (\(error))")
+}
+
+let command: CLICommand
+switch CLI.parse(Array(CommandLine.arguments.dropFirst()), hostApp: hostApp) {
+case .success(let parsed): command = parsed
+case .failure: fail(CLI.usage)
+}
+
+switch command {
+case .claudeHook:
+    // Claude Code passes the event as JSON on stdin. Hooks must never block or fail the agent,
+    // so every problem here (bad input, OnAir not running) ends quietly with status 0.
+    switch ClaudeHook.action(from: FileHandle.standardInput.readDataToEndOfFile(), hostApp: hostApp) {
+    case .report(let report)?: _ = try? await LocalSocketClient.report(report)
+    case .notify(let request)?: _ = try? await LocalSocketClient.notify(request)
+    case nil: break
     }
-    var report = ActivityReport(working: working, appBundleID: hostApp)
-    while !args.isEmpty {
-        let flag = args.removeFirst()
-        guard let value = args.first else { fail(usage) }
-        args.removeFirst()
-        switch flag {
-        case "--id": report.id = value
-        case "--app": report.appBundleID = value
-        default: fail(usage)
+    exit(0)
+
+case .mcp:
+    let server = MCPServer(backend: MCPBackend(
+        ask: { try await LocalSocketClient.ask($0) },
+        notify: { try await LocalSocketClient.notify($0) },
+        report: { try await LocalSocketClient.report($0) },
+        feed: { try await LocalSocketClient.feed() }
+    ), appBundleID: hostApp)
+    // One request at a time would let a pending ask_user hold up everything else, so each line
+    // gets its own task and replies are written as they finish.
+    let out = FileHandle.standardOutput
+    let writer = LineWriter(out)
+    await withTaskGroup(of: Void.self) { group in
+        while let line = readLine(strippingNewline: true) {
+            group.addTask {
+                if let reply = await server.handle(line: Data(line.utf8)) { await writer.write(reply) }
+            }
         }
     }
+    exit(0)
+
+case .setupMCP(let confirmed):
+    do { try ClaudeSetup.registerMCP(confirmed: confirmed) } catch { fail("onair: \(error)") }
+    exit(0)
+
+case .setupClaude(let confirmed):
+    do { try ClaudeSetup.run(confirmed: confirmed) } catch { fail("onair: \(error)") }
+    exit(0)
+
+case .notify(let request):
     let ack: ActivityAck
-    do {
-        ack = try await LocalSocketClient.report(report)
-    } catch {
-        fail("onair: cannot reach OnAir Host at \(LocalSocket.defaultPath). Is it running? (\(error))")
-    }
+    do { ack = try await LocalSocketClient.notify(request) } catch { unreachable(error) }
+    guard ack.ok else { fail("onair: \(ack.message ?? "notification rejected")") }
+    exit(0)
+
+case .activity(let report):
+    let ack: ActivityAck
+    do { ack = try await LocalSocketClient.report(report) } catch { unreachable(error) }
     guard ack.ok else { fail("onair: \(ack.message ?? "report rejected")") }
     exit(0)
-}
 
-guard args.removeFirst() == "ask" else { fail(usage) }
-var request = AskRequest(title: args.removeFirst(), appBundleID: hostApp)
-
-while !args.isEmpty {
-    let flag = args.removeFirst()
-    guard let value = args.first else { fail(usage) }
-    args.removeFirst()
-    switch flag {
-    case "--body": request.body = value
-    case "--options": request.options = value.split(separator: ",").map(String.init)
-    case "--timeout":
-        guard let seconds = TimeInterval(value) else { fail(usage) }
-        request.timeout = seconds
-    case "--risk":
-        guard let risk = Risk(rawValue: value) else { fail(usage) }
-        request.risk = risk
-    case "--app": request.appBundleID = value
-    default: fail(usage)
+case .ask(let request):
+    let response: AskResponse
+    do { response = try await LocalSocketClient.ask(request) } catch { unreachable(error) }
+    switch response.status {
+    case .answered:
+        guard let option = response.option else { fail("onair: host sent an answer without an option") }
+        print(option.label)
+        exit(CLI.askExitStatus(chosenOptionID: option.id))
+    case .expired, .cancelled:
+        FileHandle.standardError.write(Data("onair: no answer (\(response.status.rawValue))\n".utf8))
+        exit(2)
+    case .rejected:
+        fail("onair: \(response.message ?? "request rejected")")
     }
-}
-
-let response: AskResponse
-do {
-    response = try await LocalSocketClient.ask(request)
-} catch {
-    fail("onair: cannot reach OnAir Host at \(LocalSocket.defaultPath). Is it running? (\(error))")
-}
-
-switch response.status {
-case .answered:
-    guard let option = response.option else { fail("onair: host sent an answer without an option") }
-    print(option.label)
-    exit(option.id == "1" ? 0 : 3)
-case .expired, .cancelled:
-    FileHandle.standardError.write(Data("onair: no answer (\(response.status.rawValue))\n".utf8))
-    exit(2)
-case .rejected:
-    fail("onair: \(response.message ?? "request rejected")")
 }

@@ -5,9 +5,12 @@ options:
   deploymentTarget:
     watchOS: "26.0"
     iOS: "26.0"
+    macOS: "26.0"
 packages:
   OnAirKit:
     path: ../Shared/OnAirKit
+  MacHost:
+    path: ../MacHost
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -79,3 +82,28 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.alannguyen.onair
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  # The Mac app (menu bar + main window). Its code lives in MacHost/Sources/OnAirHost; HostCore
+  # comes from the MacHost package. The Info.plist is the hand-written one, not generated, so
+  # XcodeGen never rewrites its usage strings.
+  OnAirMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: ../MacHost/Sources/OnAirHost
+      - path: ../MacHost/Support/OnAirHost.icns
+        buildPhase: resources
+    dependencies:
+      - package: MacHost
+        product: HostCore
+      - package: MacHost
+        product: OnAirFlow
+      - package: OnAirKit
+    settings:
+      base:
+        PRODUCT_NAME: OnAir
+        PRODUCT_BUNDLE_IDENTIFIER: com.alannguyen.onair.host
+        INFOPLIST_FILE: ../MacHost/Support/OnAirHost-Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        # Signed by run-host.sh with a stable identity, so macOS keeps its privacy grants.
+        CODE_SIGN_IDENTITY: "-"

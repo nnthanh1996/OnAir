@@ -55,6 +55,9 @@ public struct Ranker: Sendable {
         if let k = Ranker.keywords.first(where: { haystack.contains($0) }) {
             base += 25; hit = true; why = "Keyword: \(k)"
         }
+        if event.needsAttention, why == nil {
+            base += 35; hit = true; why = "Needs you"
+        }
         let ageMinutes = max(0, now().timeIntervalSince(event.date)) / 60
         let score = base - min(ageMinutes * 0.25, 30)
         return RankedItem(event: event, score: score, bucket: Ranker.bucket(for: score),

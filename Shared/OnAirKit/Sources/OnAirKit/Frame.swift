@@ -78,6 +78,13 @@ extension P256.Signing.PublicKey {
     public var keyId: String {
         SHA256.hash(data: x963Representation).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
+
+    /// The short form of `keyId` people see and devices compare: its first 8 hex characters.
+    /// Names a Mac in unpair requests between iPhone and watch, and in its Bluetooth name.
+    public var fingerprint: String { Self.fingerprint(ofKeyId: keyId) }
+
+    /// `fingerprint` for a key known only by its `keyId`.
+    public static func fingerprint(ofKeyId keyId: String) -> String { String(keyId.prefix(8)) }
 }
 
 enum Coding {

@@ -3,12 +3,15 @@ import OnAirKit
 
 /// What every model backend is asked, and the shape it must answer in.
 public enum AgentPrompt {
+    /// What the `argument` field holds, shared by the JSON schema and the on-device `@Guide`.
+    static let argumentGuide = "App name for openApp, exact shortcut name for runShortcut, words from the item's title for markImportant and markNotImportant, theme name for setTheme, the option the user said for answerPrompt, empty otherwise"
+
     static func instructions(shortcuts: [String]) -> String {
         let actions = ActionCatalog.actions.map { "- \($0.id.rawValue): \($0.description)" }.joined(separator: "\n")
         let shortcutList = shortcuts.isEmpty ? "(none)" : shortcuts.prefix(50).map { "- \($0)" }.joined(separator: "\n")
         return """
-            You turn a short spoken request from the user's Apple Watch into a plan of actions \
-            on their Mac. The user will see your summary and approve or deny it before anything runs.
+            You turn a short spoken request into a plan of actions for OnAir. The request comes from Siri \
+            on the user's Apple Watch, iPhone or Mac. OnAir decides how to confirm it, so never ask the user anything.
 
             Available actions (use only these):
             \(actions)
@@ -17,8 +20,15 @@ public enum AgentPrompt {
             \(shortcutList)
 
             Rules:
-            - Include only the actions the user explicitly asked for. One request usually means one step.
-            - Never add extra steps, suggestions or related actions the user did not mention.
+            - A request is one of four kinds: a question (readPending, readStatus, readFeed), an OnAir control \
+            (markImportant, markNotImportant, setTheme, reconnectWatch), a Mac action (musicPlayPause, openApp, \
+            runShortcut) or an answer to the waiting question (answerPrompt). Never mix kinds in one plan.
+            - Questions, controls and answers are exactly one step. Mac actions may be up to three steps, only when the user asked for each one.
+            - Include only the actions the user explicitly asked for. Never add extra steps, suggestions or related actions.
+            - Arguments: the app name for openApp, the exact shortcut name for runShortcut, words from the item's title \
+            for markImportant and markNotImportant, the theme's name for setTheme, and the option the user said for \
+            answerPrompt (like "allow", "deny" or "the second one"). Questions, musicPlayPause and reconnectWatch take no argument.
+            - "Allow it", "yes, approve", "deny that" and "pick the second one" answer the waiting question.
             - Use runShortcut only when the user names or clearly describes one of the listed shortcuts.
             - If nothing fits, return no steps and a summary that says what you can't do.
             - The summary is one short sentence describing exactly the steps you chose.
@@ -74,7 +84,7 @@ public struct RawProposal: Codable, Sendable, Equatable {
                         "action": ["type": "string", "enum": ActionID.allCases.map(\.rawValue)],
                         "argument": [
                             "type": "string",
-                            "description": "App name for openApp, exact shortcut name for runShortcut, empty otherwise",
+                            "description": AgentPrompt.argumentGuide,
                         ],
                     ],
                 ],

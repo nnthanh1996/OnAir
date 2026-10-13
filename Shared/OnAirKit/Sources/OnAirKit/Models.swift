@@ -49,6 +49,10 @@ public struct Prompt: Codable, Sendable, Hashable, Identifiable {
     public let expiresAt: Date
     /// The app that asked, when the Mac could tell.
     public let app: SourceApp?
+    /// How many times the Mac has re-alerted this prompt (remind later, escalate); nil for the
+    /// original. A watch that already shows the prompt alerts again when this goes up. Optional,
+    /// so frames from older Macs and to older watches still decode.
+    public var repeatNo: Int?
 
     public init(
         id: UUID = UUID(), source: String, title: String, body: String? = nil,
@@ -70,26 +74,33 @@ public enum CloseReason: String, Codable, Sendable {
 }
 
 /// Every message either side can send. Either side may send at any time (full duplex).
+/// Which device role may send which message, and who a Mac broadcast reaches, is decided in one
+/// place: `RolePolicy` in HostCore. The comments on the cases are a reading aid, not the rules.
 public enum Message: Codable, Sendable, Equatable {
-    // Watch → Mac
+    // Device → Mac (watch or iPhone; `RolePolicy` says which role may send each)
     case register(publicKey: Data, deviceName: String, pairingToken: String, apnsToken: Data?, role: DeviceRole?)
     case ask(id: UUID, text: String)
+    /// The user's answer to a Siri "Approve?" for one of this session's own asks.
+    case confirm(askId: UUID, approve: Bool)
+    /// Watch only: the answer to a prompt.
     case choose(promptId: UUID, optionId: String)
     case sync
-    /// The device's current APNs token (it can change, and usually arrives after pairing).
+    /// Watch only: the device's current APNs token (it can change, and usually arrives after pairing).
     case pushToken(Data)
-    /// The user unpaired this watch: the Mac forgets it and closes the session.
+    /// The user unpaired this device: the Mac forgets it and closes the session.
     case unpair
     /// Phone → Mac: feedback on a feed item.
     case feedback(itemId: String, signal: FeedSignal)
     /// Phone → Mac: "give me a one-time code so my watch can pair".
     case watchCodeRequest
 
-    // Mac → Watch
+    // Mac → device (prompts, closes and activity go to the watch; the feed goes to the phone)
     case registered
     case prompt(Prompt)
     case promptClosed(id: UUID, reason: CloseReason)
     case thinking(askId: UUID)
+    /// The Mac's reply to `.ask` or `.confirm`, sent only to the session that asked.
+    case answer(askId: UUID, reply: VoiceReply)
     /// Whether any agent on the Mac is busy, and in which app. Sent on change and in reply to `sync`.
     case activity(working: Bool, app: SourceApp?)
     case result(ok: Bool, message: String)
@@ -105,6 +116,6 @@ extension Message {
     /// The role a `register` declares; devices that predate roles are watches.
     public var registerRole: DeviceRole? {
         guard case .register(_, _, _, _, let role) = self else { return nil }
-        return role ?? .watch
+        return role ?? .legacyDefault
     }
 }

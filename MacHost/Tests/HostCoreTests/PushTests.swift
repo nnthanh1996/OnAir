@@ -152,6 +152,16 @@ struct PushNotifierTests {
         #expect(path.hasSuffix(String(repeating: "02", count: 32)))
     }
 
+    /// Pushes use the watch's topic; a phone that somehow has a token in devices.json is skipped.
+    @Test func phonesAreNeverPushed() async throws {
+        let phone = P256.Signing.PrivateKey()
+        try registry.add(publicKey: phone.publicKey, name: "Phone", apnsToken: Data(repeating: 9, count: 32), role: .phone)
+        #expect(await notifier().notify(makePrompt()) == 0)
+        #expect(apns.requests.isEmpty)
+        _ = try pairedDevice(token: 8)
+        #expect(await notifier().notify(makePrompt()) == 1)
+    }
+
     @Test func unregisteredTokenIsForgotten() async throws {
         let key = try pairedDevice(token: 3)
         apns.status = 410
@@ -172,6 +182,21 @@ struct PushNotifierTests {
         defer { notifier.stop() }
         _ = Task { await hub.post(makePrompt()) }
         #expect(await eventually { !self.apns.requests.isEmpty })
+    }
+
+    /// A reminder (remind later, escalate) wakes an offline watch again.
+    @Test func realertTriggersAnotherPush() async throws {
+        _ = try pairedDevice(token: 6)
+        let notifier = notifier()
+        notifier.start()
+        defer { notifier.stop() }
+        let prompt = makePrompt()
+        let waiter = Task { await hub.post(prompt) }
+        #expect(await eventually { self.apns.requests.count == 1 })
+        hub.realert(prompt.id)
+        #expect(await eventually { self.apns.requests.count == 2 })
+        hub.cancel(prompt.id)
+        _ = await waiter.value
     }
 
     @Test func connectedTracksAuthenticatedSessionsAndTheirLink() async throws {

@@ -99,8 +99,7 @@ struct ActivityTab: View {
             Button(action: showPairing) {
                 Label("Pair with your Mac", systemImage: "qrcode.viewfinder")
             }
-            .buttonStyle(.glass)
-            .controlSize(.large)
+            .buttonStyle(.cabinGlass)
             Spacer()
         }
         .multilineTextAlignment(.center)

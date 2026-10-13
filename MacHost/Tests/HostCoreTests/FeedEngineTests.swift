@@ -10,12 +10,12 @@ struct FeedEngineTests {
         let s = FeedSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!)
         s.smartRankingEnabled = smart
         let l = Learner(file: FileManager.default.temporaryDirectory.appending(path: "learner-\(UUID().uuidString)/feedback.json"))
-        let e = FeedEngine(settings: s, reader: NotificationReader(directory: URL(filePath: "/nonexistent")),
+        let e = FeedEngine(settings: s, reader: NotificationReader(directory: URL(filePath: "/nonexistent"), tempRoot: URL(filePath: "/nonexistent/tmp")),
                            learner: l, model: model, publish: publish, pollInterval: .seconds(3600))
         return (e, s, l)
     }
     /// Deterministic variant: injectable reader, throttle and app names (no NSWorkspace lookups).
-    func testEngine(reader: NotificationReader = NotificationReader(directory: URL(filePath: "/nonexistent")),
+    func testEngine(reader: NotificationReader = NotificationReader(directory: URL(filePath: "/nonexistent"), tempRoot: URL(filePath: "/nonexistent/tmp")),
                     throttle: Duration = .seconds(3600), publish: @escaping @MainActor (Message) -> Void = { _ in })
         -> (FeedEngine, FeedSettings, Learner) {
         let s = FeedSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!)
@@ -25,6 +25,18 @@ struct FeedEngineTests {
                            pollInterval: .seconds(3600), now: { .now }, publishInterval: throttle,
                            appName: { $0 == "com.apple.mail" ? "Mail" : nil })
         return (e, s, l)
+    }
+    @Test func startSweepsSnapshotsLeftByACrash() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "wc-sweep-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let reader = NotificationReader(directory: URL(filePath: "/nonexistent"), tempRoot: root)
+        let stale = reader.snapshotRoot.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: stale.path)
+        let (e, _, _) = testEngine(reader: reader)
+        e.start(hub: PromptHub(), activity: AgentActivity())
+        defer { e.stop() }
+        #expect(!FileManager.default.fileExists(atPath: stale.path))
     }
     func ev(_ id: String, _ src: ActivitySource = .macApp, kind: ActivityEvent.Kind = .notification, app: String = "com.apple.mail", title: String = "hi") -> ActivityEvent {
         ActivityEvent(id: id, source: src, kind: kind, bundleID: app, appName: "Mail", sender: nil, title: title, body: "body", date: .now, grouped: 1)
@@ -294,6 +306,30 @@ struct FeedEngineTests {
         #expect(off.modelStatus == "Model unavailable")
         let (none, _, _) = engine(smart: true, model: nil)
         #expect(none.modelStatus == "Model unavailable")
+        #expect(!none.isModelAvailable)
+    }
+
+    /// A model whose availability changes at runtime (say, its download finishes).
+    final class FlippingModel: RankingModel, @unchecked Sendable {
+        private let lock = NSLock()
+        private var available = false
+        var isAvailable: Bool {
+            get { lock.withLock { available } }
+            set { lock.withLock { available = newValue } }
+        }
+        func adjust(_ batch: [ModelInput], examples: [Learner.Event]) async throws -> [ModelOutput] { [] }
+    }
+
+    @Test func modelAvailabilityFollowsTheModelAndAgreesWithStatus() {
+        let model = FlippingModel()
+        let (e, s, _) = engine(smart: true, model: model)
+        #expect(!e.isModelAvailable && e.modelStatus == "Model unavailable")
+        model.isAvailable = true
+        #expect(e.isModelAvailable && e.modelStatus == "Using Apple on-device model")
+        s.smartRankingEnabled = false
+        #expect(e.isModelAvailable && e.modelStatus == "Rules only") // availability ignores the toggle
+        model.isAvailable = false
+        #expect(!e.isModelAvailable)
     }
 
     // MARK: - Poller
@@ -467,5 +503,48 @@ struct FeedEngineTests {
         #expect(FeedEngine.backoff(afterFailures: 5) == .seconds(48))
         #expect(FeedEngine.backoff(afterFailures: 6) == FeedEngine.maxBackoff)
         #expect(FeedEngine.backoff(afterFailures: 100) == FeedEngine.maxBackoff)
+    }
+
+    // MARK: - onair notify
+
+    @Test func notifyLandsInTheFeedAsClaudeAndAttentionRanksUrgent() async {
+        let (e, _, _) = engine()
+        await e.notify(NotifyRequest(title: "Claude needs you", body: "Permission", level: .attention), app: nil)
+        await e.notify(NotifyRequest(title: "Claude finished a step"), app: nil)
+        let attention = e.items.first { $0.title == "Claude needs you" }
+        let info = e.items.first { $0.title == "Claude finished a step" }
+        #expect(attention?.source == "claudeCode")
+        #expect(attention?.bucket == .urgent)
+        #expect(attention?.why == "Needs you")
+        #expect(info?.bucket != .urgent)
+    }
+
+    @Test func agentItemsNeverIncludeMacAppNotifications() async {
+        let (e, _, _) = engine()
+        await e.ingest([ev("mail1", .macApp), ev("t1", .terminal, kind: .agent, app: "x")])
+        await e.notify(NotifyRequest(title: "Claude says hi"), app: nil)
+        let ids = e.agentItems().map(\.source)
+        #expect(!ids.contains("macApp"))
+        #expect(ids.count == 2)
+    }
+
+    @Test func agentItemsStayFarBelowTheSocketLineLimit() async {
+        let (e, _, _) = engine()
+        let icon = Data(repeating: 7, count: 8_000)
+        for i in 0..<20 {
+            await e.notify(NotifyRequest(title: "Claude \(i)", body: String(repeating: "b", count: 900)),
+                           app: SourceApp(name: "Claude", icon: icon))
+        }
+        let reply = try? JSONEncoder().encode(FeedReply(items: e.agentItems()))
+        #expect(e.agentItems().count == 20)
+        #expect((reply?.count ?? .max) < LocalSocket.maxLine)
+        #expect(e.agentItems().allSatisfy { $0.app?.icon == nil })
+    }
+
+    @Test func notifyValidation() {
+        #expect(NotifyRequest(title: "ok").problem == nil)
+        #expect(NotifyRequest(title: "   ").problem != nil)
+        #expect(NotifyRequest(title: String(repeating: "t", count: 201)).problem != nil)
+        #expect(NotifyRequest(title: "t", body: String(repeating: "b", count: 1001)).problem != nil)
     }
 }

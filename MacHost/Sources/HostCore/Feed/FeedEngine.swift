@@ -1,4 +1,5 @@
 import Foundation
+import OnAirFlow
 import Observation
 import OnAirKit
 import os
@@ -29,9 +30,14 @@ public final class FeedEngine {
     /// the settings toggle without waiting for the next ingest.
     public var modelStatus: String {
         guard settings.smartRankingEnabled else { return "Rules only" }
-        guard let model, model.isAvailable else { return "Model unavailable" }
+        guard isModelAvailable else { return "Model unavailable" }
         return "Using Apple on-device model"
     }
+
+    /// Whether the ranking model can run on this Mac right now, whatever the settings toggle says.
+    /// Asked of the engine's own model each time, so it follows the system (a model download
+    /// finishing) and is the one answer the UI and `modelStatus` share.
+    public var isModelAvailable: Bool { model?.isAvailable ?? false }
 
     @ObservationIgnored private let settings: FeedSettings
     @ObservationIgnored private let reader: NotificationReader
@@ -43,6 +49,10 @@ public final class FeedEngine {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let appName: @MainActor (String) -> String?
     @ObservationIgnored private let ranker: Ranker
+    /// Feed flows the user enabled. Nil (or no matching flow) leaves ranking untouched.
+    @ObservationIgnored public var flowRunner: FlowRunner?
+    /// Notifications a hold state keeps off the feed until it releases them as one digest.
+    @ObservationIgnored public let held = HeldItems()
 
     /// The ranked store behind `items` (same order, same ids).
     @ObservationIgnored private var ranked: [RankedItem] = []
@@ -94,6 +104,7 @@ public final class FeedEngine {
     public func start(hub: PromptHub, activity: AgentActivity) {
         stop()
         stopped = false
+        reader.sweepStaleSnapshots()
 
         let prompts = hub.events()
         let pending = hub.pending
@@ -207,6 +218,8 @@ public final class FeedEngine {
                                         title: prompt.title, body: prompt.body ?? "", date: now(), grouped: 1)])
         case .closed(let promptID, _):
             remove(id: Self.promptItemID(promptID))
+        case .realert:
+            break // the prompt is already on the feed
         }
     }
 
@@ -225,7 +238,18 @@ public final class FeedEngine {
                                     sender: nil, title: "\(name) finished", body: "", date: now(), grouped: 1)])
     }
 
-    static func promptItemID(_ id: UUID) -> String { "prompt:\(id.uuidString)" }
+    /// A one-way message from `onair notify`. Claude Code's own messages count as that source.
+    public func notify(_ request: NotifyRequest, app: SourceApp?) async {
+        let id = "notify:\(UUID().uuidString)"
+        if let app { eventApps[id] = app }
+        let isClaude = [app?.name, request.title].contains { $0?.lowercased().contains("claude") == true }
+        await ingest([ActivityEvent(
+            id: id, source: isClaude ? .claudeCode : .otherAgent, kind: .notification, bundleID: nil,
+            appName: app?.name, sender: nil, title: request.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            body: request.body ?? "", date: now(), grouped: 1, needsAttention: request.level == .attention)])
+    }
+
+    public static func promptItemID(_ id: UUID) -> String { "prompt:\(id.uuidString)" }
 
     static func source(forPrompt source: String) -> ActivitySource {
         if source == "cli" { return .terminal }
@@ -235,12 +259,20 @@ public final class FeedEngine {
 
     // MARK: - Ingest
 
+    /// The current items as dry-run input for the rule editor. In-memory only. These items are
+    /// already post-rule: items an enabled rule muted are gone and pinned ones carry the pinned
+    /// bucket. Approval prompts are left out; approval rules have their own what-if samples.
+    public func recentSamples(limit: Int = 25) -> [DryRunSample] {
+        Array(ranked.lazy.filter { !$0.event.id.hasPrefix("prompt:") }.prefix(limit).map(DryRunSample.feed))
+    }
+
     /// Filters, dedupes, ranks and merges `events`. Also what the poller and subscriptions call.
     public func ingest(_ events: [ActivityEvent]) async {
         for id in events.lazy.filter({ $0.source == .macApp }).compactMap(\.bundleID) where !seenBundleIDs.contains(id) {
             seenBundleIDs.insert(id)
         }
-        var seen = Set(ranked.map(\.event.id))
+        // Held items are on neither list but are known: a re-delivered one must not slip past its hold.
+        var seen = Set(ranked.map(\.event.id)).union(events.map(\.id).filter(held.contains))
         var fresh: [ActivityEvent] = []
         for e in events where settings.isEnabled(e) && !seen.contains(e.id) {
             seen.insert(e.id)
@@ -249,7 +281,8 @@ public final class FeedEngine {
         guard !fresh.isEmpty else { return }
 
         // Rules, then keep only what could survive the memory cap so the model never sees a backlog.
-        var batch = Self.ordered(fresh.map(ranker.rank)).prefix(Self.memoryLimit).map { $0 }
+        let (decidedByFlows, open) = applyFlows(to: fresh.map(ranker.rank))
+        var batch = Self.ordered(open).prefix(Self.memoryLimit).map { $0 }
 
         let learning = settings.learningEnabled
         var biases: [String: Int] = [:]
@@ -259,7 +292,7 @@ public final class FeedEngine {
             }
         }
 
-        if settings.smartRankingEnabled, let model, model.isAvailable {
+        if settings.smartRankingEnabled, isModelAvailable, let model {
             let examples = learning ? learner.examples(limit: 10) : []
             batch = await Self.runModel(model, on: batch, biases: biases, examples: examples)
         }
@@ -271,6 +304,9 @@ public final class FeedEngine {
             batch[i].why = bias > 0 ? "You often mark \(app) important" : "You often mark \(app) not important"
         }
 
+        // Items a flow decided skip the learner and the model, and join the batch afterwards.
+        batch.append(contentsOf: decidedByFlows)
+
         // Re-check after the model's suspension point: another ingest may have added the same ids.
         let present = Set(ranked.map(\.event.id))
         batch.removeAll { present.contains($0.event.id) }
@@ -278,6 +314,7 @@ public final class FeedEngine {
 
         ranked = Array(Self.ordered(Self.capUrgent(ranked + batch)).prefix(Self.memoryLimit))
         let kept = Set(ranked.map(\.event.id))
+        for item in present.union(batch.map(\.event.id)) where !kept.contains(item) { flowRunner?.states.clear(item) }
         eventApps = eventApps.filter { kept.contains($0.key) }
         Self.log.debug("ingested \(batch.count, privacy: .public) items, holding \(self.ranked.count, privacy: .public)")
         changed()
@@ -293,7 +330,77 @@ public final class FeedEngine {
         guard ranked.contains(where: { $0.event.id == id }) else { return }
         ranked.removeAll { $0.event.id == id }
         eventApps[id] = nil
+        flowRunner?.states.clear(id)
         changed()
+    }
+
+    /// Runs enabled feed flows over freshly ranked items. Returns the items a flow decided (already
+    /// adjusted; muted ones are gone) and the rest, which go on to the learner and the model.
+    /// Approvals are left to approval flows.
+    private func applyFlows(to items: [RankedItem]) -> (decided: [RankedItem], open: [RankedItem]) {
+        guard let flowRunner else { return ([], items) }
+        var decided: [RankedItem] = [], open: [RankedItem] = []
+        for item in items {
+            guard item.event.kind != .approval,
+                  let decision = flowRunner.decide(FeedFlowStage.flowEvent(for: item), itemID: item.event.id)
+            else { open.append(item); continue }
+            switch decision.behavior {
+            case .mute:
+                flowRunner.states.clear(item.event.id) // the state drops it: it never enters the feed
+                continue
+            case .hold:
+                if let node = decision.outcome.newState {
+                    held.hold(item, itemID: item.event.id, flow: decision.flow.id, node: node)
+                }
+                continue
+            default:
+                break
+            }
+            if let adjusted = FeedFlowStage.apply(decision.outcome.actions, to: item, flowName: decision.flow.name) {
+                decided.append(adjusted)
+            } else {
+                flowRunner.states.clear(item.event.id) // muted: the item never enters the feed
+            }
+        }
+        return (decided, open)
+    }
+
+    /// Puts a digest (or any released item) on the feed, bypassing the flows that produced it.
+    func addDigest(_ item: RankedItem) {
+        let before = Set(ranked.map(\.event.id))
+        ranked = Array(Self.ordered(Self.capUrgent(ranked + [item])).prefix(Self.memoryLimit))
+        let kept = Set(ranked.map(\.event.id))
+        // Items pushed out by the memory limit no longer rest in a flow state or stay held.
+        for id in before where !kept.contains(id) { flowRunner?.states.clear(id); eventApps[id] = nil }
+        changed()
+    }
+
+    /// A timed flow outcome ("Time passed" link) applied to an item still on the feed. A mute drops it.
+    func applyTimed(_ actions: [ActionInvocation], to id: String, flowName: String) {
+        guard let index = ranked.firstIndex(where: { $0.event.id == id }) else { return }
+        if let adjusted = FeedFlowStage.apply(actions, to: ranked[index], flowName: flowName) {
+            ranked[index] = adjusted
+            ranked = Self.ordered(Self.capUrgent(ranked))
+        } else {
+            ranked.remove(at: index)
+            eventApps[id] = nil
+            flowRunner?.states.clear(id)
+        }
+        changed()
+    }
+
+    /// One digest standing for `items`, dated by the engine's clock.
+    func digest(of items: [RankedItem]) -> RankedItem {
+        FeedFlowStage.digest(of: items, date: now())
+    }
+
+    /// Releases what `flow` holds (`nil`: everything held) now, as one digest. Their states are cleared.
+    func releaseHeld(flow: UUID?) {
+        let items = flow.map(held.releaseAll(flow:)) ?? held.releaseEverything()
+        guard !items.isEmpty else { return }
+        for item in items { flowRunner?.states.clear(item.event.id) }
+        addDigest(digest(of: items))
+        Self.log.debug("released \(items.count, privacy: .public) held items")
     }
 
     /// The one global URGENT cap: whatever the rules, the model and the learner decided, at most
@@ -349,6 +456,17 @@ public final class FeedEngine {
 
     public func snapshot() -> Message {
         .feed(version: version, items: Array(items.prefix(Self.snapshotLimit)))
+    }
+
+    /// What agents reported, newest ranked first. Never the user's own app notifications:
+    /// this is what MCP clients (and so a model provider) can read. Icons are dropped: they
+    /// are useless to an agent and would push the reply past the socket's line limit.
+    public func agentItems(limit: Int = 20) -> [FeedItem] {
+        items.lazy.filter { $0.source != ActivitySource.macApp.rawValue }.prefix(limit).map { item in
+            var item = item
+            item.app = item.app.map { SourceApp(name: $0.name, icon: nil) }
+            return item
+        }
     }
 
     private func changed() {

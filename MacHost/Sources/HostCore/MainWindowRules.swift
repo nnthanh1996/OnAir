@@ -3,7 +3,7 @@ import OnAirKit
 
 /// The sections of the Mac main window's sidebar.
 public enum MainWindowPane: String, CaseIterable, Identifiable, Sendable {
-    case approvals, devices, activity, preferences
+    case approvals, devices, activity, rules, preferences
     public var id: Self { self }
 
     public var title: String {
@@ -11,6 +11,7 @@ public enum MainWindowPane: String, CaseIterable, Identifiable, Sendable {
         case .approvals: "Approvals"
         case .devices: "Devices"
         case .activity: "Activity"
+        case .rules: "Rules"
         case .preferences: "Preferences"
         }
     }
@@ -20,6 +21,7 @@ public enum MainWindowPane: String, CaseIterable, Identifiable, Sendable {
         case .approvals: "checkmark.seal"
         case .devices: "iphone.radiowaves.left.and.right"
         case .activity: "list.bullet.rectangle"
+        case .rules: "point.3.connected.trianglepath.dotted"
         case .preferences: "gearshape"
         }
     }
@@ -43,6 +45,29 @@ public enum ConnectionSummary {
         case (true, false): return "iPhone connected"
         case (false, true): return "Watch connected"
         case (false, false): return "Nothing connected"
+        }
+    }
+
+    /// The menu bar panel's status line, e.g. "1 watch connected" or "2 iPhones paired, none
+    /// connected". `paired` is every paired device's role; `connected` and `role` as for `chip`.
+    /// Watches, iPhones or a mix are named as such, so a lone iPhone is never called a watch.
+    public static func menuLine(paired: [DeviceRole], connected: [String: LinkKind],
+                                role: (String) -> DeviceRole?) -> String {
+        let online = connected.keys.compactMap(role)
+        switch (paired.count, online.count) {
+        case (0, _): return "No device paired"
+        case (1, 0): return "1 \(noun(paired, plural: false)) paired, not connected"
+        case (let count, 0): return "\(count) \(noun(paired, plural: true)) paired, none connected"
+        case (_, 1): return "1 \(noun(online, plural: false)) connected"
+        case (_, let count): return "\(count) \(noun(online, plural: true)) connected"
+        }
+    }
+
+    private static func noun(_ roles: [DeviceRole], plural: Bool) -> String {
+        switch Set(roles) {
+        case [.watch]: plural ? "watches" : "watch"
+        case [.phone]: plural ? "iPhones" : "iPhone"
+        default: plural ? "devices" : "device"
         }
     }
 
@@ -76,5 +101,29 @@ public enum WindowPolicyRules {
     /// Closing the main window returns to the menu bar, or quits when OnAir doesn't stay there.
     public static func afterClose(keepInMenuBar: Bool) -> AfterClose {
         keepInMenuBar ? .accessory : .terminate
+    }
+}
+
+/// Whether the main window is open, from the window's own notifications. Several of them say
+/// "shown" (it moved into a window, became key, became visible), so only the change from closed
+/// to open counts, and closing counts once: the Dock icon flips once per open/close.
+public struct MainWindowLifecycle: Equatable, Sendable {
+    public enum Event: Equatable, Sendable {
+        /// The window is on screen (or about to be).
+        case shown
+        /// The window is closing (`NSWindow.willCloseNotification`), not merely hidden.
+        case closed
+    }
+
+    public private(set) var isOpen = false
+
+    public init() {}
+
+    /// Applies `event`; true when it changed whether the window is open.
+    public mutating func handle(_ event: Event) -> Bool {
+        let open = event == .shown
+        guard open != isOpen else { return false }
+        isOpen = open
+        return true
     }
 }

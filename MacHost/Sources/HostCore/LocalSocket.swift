@@ -1,13 +1,17 @@
 import Foundation
 import Network
+import OnAirKit
 
-/// Unix-domain socket between local tools (`onair ask`, `onair activity`) and the host.
+/// Unix-domain socket between local tools (`onair ask`, `onair activity`, `onair notify`, `onair mcp`) and the host.
 ///
 /// Protocol: the client sends one JSON line (`LocalRequest`), the host replies with one
 /// JSON line, then closes: an `AskResponse` once the prompt is resolved, or an `ActivityAck`
 /// right away.
 /// Access control: the socket's directory is 0700 and the socket 0600, so only the
 /// same macOS user can connect.
+/// Limits: a client must send its request line within `requestTimeout` (an `ask` may then wait
+/// as long as the user takes), and at most `maxConnections` are served at once; extra
+/// connections are closed straight away.
 public enum LocalSocket {
     public static var defaultPath: String {
         FileManager.default.homeDirectoryForCurrentUser
@@ -15,6 +19,8 @@ public enum LocalSocket {
     }
 
     static let maxLine = 64 * 1024
+    public static let requestTimeout: Duration = .seconds(5)
+    public static let maxConnections = 32
 }
 
 public enum LocalSocketError: Error {
@@ -27,12 +33,28 @@ public final class LocalSocketServer {
     private let hub: PromptHub
     private let activity: AgentActivity
     private let path: String
+    private let deliver: @MainActor (NotifyRequest, SourceApp?) async -> Void
+    private let agentFeed: @MainActor () -> [FeedItem]
+    private let requestTimeout: Duration
+    private let maxConnections: Int
     private var listener: NWListener?
+    /// Connections being served right now (an `ask` stays open until it is answered).
+    private(set) var openConnections = 0
 
-    public init(hub: PromptHub, activity: AgentActivity, path: String = LocalSocket.defaultPath) {
+    /// `deliver` receives each valid `onair notify` message; the host puts it in the feed.
+    public init(
+        hub: PromptHub, activity: AgentActivity, path: String = LocalSocket.defaultPath,
+        requestTimeout: Duration = LocalSocket.requestTimeout, maxConnections: Int = LocalSocket.maxConnections,
+        deliver: @escaping @MainActor (NotifyRequest, SourceApp?) async -> Void = { _, _ in },
+        agentFeed: @escaping @MainActor () -> [FeedItem] = { [] }
+    ) {
         self.hub = hub
         self.activity = activity
         self.path = path
+        self.requestTimeout = requestTimeout
+        self.maxConnections = maxConnections
+        self.deliver = deliver
+        self.agentFeed = agentFeed
     }
 
     /// Binds the socket and returns once it is accepting connections.
@@ -75,11 +97,33 @@ public final class LocalSocketServer {
     }
 
     private func handle(_ connection: NWConnection) {
+        guard openConnections < maxConnections else { return connection.cancel() }
+        openConnections += 1
         connection.start(queue: .main)
+        // A client that never sends its line (a stuck hook) is dropped; cancelling the
+        // connection fails the pending read. Stopped as soon as the line arrives.
+        let deadline = RequestDeadline()
+        let timeout = requestTimeout
+        let timer = Task {
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            deadline.expired = true
+            connection.cancel()
+        }
         Task {
+            defer { openConnections -= 1 }
+            let line: Data
+            do {
+                line = try await connection.receiveLine()
+                timer.cancel()
+            } catch {
+                timer.cancel()
+                if !deadline.expired { try? await connection.sendLine(AskResponse.rejected("malformed request")) }
+                return connection.cancel()
+            }
             let request: LocalRequest
             do {
-                request = try JSONDecoder().decode(LocalRequest.self, from: try await connection.receiveLine())
+                request = try JSONDecoder().decode(LocalRequest.self, from: line)
             } catch {
                 try? await connection.sendLine(AskResponse.rejected("malformed request"))
                 return connection.cancel()
@@ -94,6 +138,15 @@ public final class LocalSocketServer {
                 }
                 activity.report(id: report.id, working: report.working,
                                 app: SourceApps.resolve(bundleID: report.appBundleID))
+                try? await connection.sendLine(ActivityAck(ok: true))
+            case .feed:
+                try? await connection.sendLine(FeedReply(items: agentFeed()))
+            case .notify(let notify):
+                if let problem = notify.problem {
+                    try? await connection.sendLine(ActivityAck(ok: false, message: problem))
+                    break
+                }
+                await deliver(notify, SourceApps.resolve(bundleID: notify.appBundleID))
                 try? await connection.sendLine(ActivityAck(ok: true))
             }
             connection.cancel()
@@ -117,6 +170,9 @@ public final class LocalSocketServer {
     }
 }
 
+/// Whether a connection was closed for not sending its request line in time.
+@MainActor private final class RequestDeadline { var expired = false }
+
 public enum LocalSocketClient {
     /// Sends `request` to the host and waits for the user's answer.
     public static func ask(_ request: AskRequest, path: String = LocalSocket.defaultPath) async throws -> AskResponse {
@@ -126,6 +182,17 @@ public enum LocalSocketClient {
     /// Tells the host an agent started or stopped working.
     public static func report(_ report: ActivityReport, path: String = LocalSocket.defaultPath) async throws -> ActivityAck {
         try await exchange(.activity(report), path: path)
+    }
+
+    /// Sends a one-way message to the host's feed.
+    public static func notify(_ request: NotifyRequest, path: String = LocalSocket.defaultPath) async throws -> ActivityAck {
+        try await exchange(.notify(request), path: path)
+    }
+
+    /// The agent-sourced part of the host's feed.
+    public static func feed(path: String = LocalSocket.defaultPath) async throws -> [FeedItem] {
+        let reply: FeedReply = try await exchange(.feed, path: path)
+        return reply.items
     }
 
     private static func exchange<Response: Decodable>(_ request: LocalRequest, path: String) async throws -> Response {

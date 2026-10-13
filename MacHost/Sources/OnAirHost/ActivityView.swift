@@ -12,14 +12,16 @@ struct ActivityView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if feed.readerProblem == .noAccess {
-                    GlassCard {
+                    GlassCard(padding: 12, radius: 28) {
                         HStack(spacing: 12) {
-                            Image(systemName: "lock.shield").font(.title2).foregroundStyle(.orange)
+                            Image(systemName: "lock.shield.fill").font(.title2).foregroundStyle(.orange)
                             Text("OnAir needs Full Disk Access to read notifications")
+                                .font(.system(.body, design: .rounded, weight: .medium))
                             Spacer()
                             Button("Open Settings…") {
                                 Task { await host.permissions.request(.fullDiskAccess) }
                             }
+                            .buttonStyle(.glass)
                         }
                     }
                 } else if feed.readerProblem != nil {
@@ -33,8 +35,9 @@ struct ActivityView: View {
                     .foregroundStyle(.secondary)
 
                 if feed.items.isEmpty {
-                    ContentUnavailableView("No activity yet", systemImage: "tray",
-                                           description: Text("Notifications, approvals and agent activity show here, ranked."))
+                    EmptyGlass(title: "No activity yet", symbol: "cloud",
+                               message: "Notifications, approvals and agent activity show here, ranked.")
+                        .frame(minHeight: 280)
                 }
                 ForEach(Bucket.allCases, id: \.self) { bucket in
                     let items = feed.items.filter { $0.bucket == bucket }
@@ -87,8 +90,9 @@ private struct FeedRow: View {
                 }
             }
         }
-        .padding(10)
-        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .skyGlass(in: .rect(cornerRadius: 20))
         .accessibilityElement(children: .combine)
     }
 

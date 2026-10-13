@@ -9,9 +9,9 @@ struct ApprovalsView: View {
 
     var body: some View {
         if host.hub.pending.isEmpty {
-            ContentUnavailableView(
-                "No approvals waiting", systemImage: "checkmark.seal",
-                description: Text("When an agent or the command line asks you something, it shows here and on your watch.")
+            EmptyGlass(
+                title: "No approvals waiting", symbol: "checkmark.seal",
+                message: "When an agent or the command line asks you something, it shows here and on your watch."
             )
         } else {
             ScrollView {
@@ -30,7 +30,7 @@ struct ApprovalsView: View {
                                 answerError = "Answer not accepted: \(error)"
                             }
                         }
-                        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+                        .skyGlass(in: .rect(cornerRadius: 20))
                     }
                 }
                 .padding(20)

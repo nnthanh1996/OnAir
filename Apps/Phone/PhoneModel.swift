@@ -13,16 +13,15 @@ private let log = Logger(subsystem: "com.alannguyen.onair", category: "phone")
 @MainActor @Observable
 final class PhoneModel {
     @ObservationIgnored let session: MacSession
+    /// One spoken request at a time, for Siri's "Ask OnAir".
+    @ObservationIgnored let voice: VoiceTurn
     @ObservationIgnored private let bridge: WatchBridge
-    @ObservationIgnored private let defaults: UserDefaults
+    /// The feed (cached for offline) and the feedback waiting to be sent.
+    @ObservationIgnored private let outbox: FeedbackOutbox
 
-    private var cache: FeedCache {
-        didSet { cache.save(to: defaults) }
-    }
-
-    var items: [FeedItem] { cache.items }
+    var items: [FeedItem] { outbox.items }
     /// When the shown feed arrived from the Mac; nil before the first one.
-    var asOf: Date? { cache.asOf == .distantPast ? nil : cache.asOf }
+    var asOf: Date? { outbox.asOf }
     var isConnected: Bool { session.isConnected }
     var isPaired: Bool { session.mac != nil }
     var status: MacSession.Status { session.status }
@@ -37,17 +36,18 @@ final class PhoneModel {
     /// The first feed of each connection is the Mac's current state: taken whatever its version
     /// (frames are signed and replay-checked, so it can't be a stale one).
     @ObservationIgnored private var awaitingFirstFeed = false
-    @ObservationIgnored private var flushing = false
 
     init(bridge: WatchBridge) {
         self.bridge = bridge
         let defaults = UserDefaults(suiteName: "phone.mac")!
-        self.defaults = defaults
-        session = MacSession(role: .phone, deviceName: { UIDevice.current.name }, defaults: defaults)
-        cache = FeedCache.load(from: defaults)
+        let session = MacSession(role: .phone, deviceName: { UIDevice.current.name }, defaults: defaults)
+        self.session = session
+        voice = VoiceTurn(session: session)
+        var initial: FeedCache?
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-seedFeed") { cache = Self.seed }
+        if ProcessInfo.processInfo.arguments.contains("-seedFeed") { initial = Self.seed }
         #endif
+        outbox = FeedbackOutbox(defaults: defaults, initial: initial)
 
         session.onSessionStart = { [weak self] in self?.awaitingFirstFeed = true }
         session.onConnected = { [weak self] send in
@@ -59,13 +59,18 @@ final class PhoneModel {
         }
         session.onMessage = { [weak self] message in self?.handle(message) }
         session.onStatusChange = { [weak self] in
+            guard let self else { return }
+            guard self.session.isConnected else {
+                self.voice.connectionLost() // Siri hears "lost" now, not after the wait
+                return
+            }
             // Feedback queued while the connection was still being set up goes now.
-            guard let self, self.session.isConnected, !self.cache.queuedFeedback.isEmpty else { return }
+            guard self.outbox.hasQueued else { return }
             Task { await self.flush(using: self.session.send) }
         }
         session.onForgotten = { [weak self] in
             // The Mac dropped this iPhone: its feed and pending feedback belong to that pairing.
-            self?.cache = FeedCache()
+            self?.outbox.replace(with: FeedCache())
             self?.pendingWatchHandoff = nil
         }
     }
@@ -80,11 +85,9 @@ final class PhoneModel {
     /// approval on the Mac). The watch hand-off is skipped when there's no watch app to reach or
     /// the watch is already paired with this Mac.
     func pair(with url: URL) async {
-        guard let info = PairingInfo(url: url) else {
-            return linkProblem = "That isn't a OnAir pairing code. Use the QR code from Pair a device… on your Mac."
-        }
+        guard let info = PairingInfo(url: url) else { return linkProblem = PairingInfo.notACodeMessage }
         linkProblem = nil
-        let fingerprint = (try? info.macKey().keyId.prefix(8)).map(String.init)
+        let fingerprint = info.fingerprint
         let watchHasThisMac = fingerprint != nil && bridge.pairedWatch?.mac?.fingerprint == fingerprint
         // Set before pairing: a successful pairing reconnects at once, and that connection
         // asks for the watch's code.
@@ -95,10 +98,7 @@ final class PhoneModel {
 
     /// `link` as text (scanned or pasted).
     func pair(withLink link: String) async {
-        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: link) else {
-            return linkProblem = "That isn't a OnAir pairing code. Use the QR code from Pair a device… on your Mac."
-        }
+        guard let url = PairingInfo.url(fromLink: link) else { return linkProblem = PairingInfo.notACodeMessage }
         await pair(with: url)
     }
 
@@ -107,18 +107,18 @@ final class PhoneModel {
     private func handle(_ message: Message) {
         switch message {
         case .feed(let version, let items):
-            if awaitingFirstFeed {
-                awaitingFirstFeed = false
-                // Forget the old counter: the Mac may have restarted and begun again at 0.
-                cache.version = Int.min
-                cache.asOf = .distantPast
-            }
-            cache.apply(version: version, items: items, now: .now)
+            let first = awaitingFirstFeed
+            awaitingFirstFeed = false
+            outbox.apply(version: version, items: items, now: .now, firstOfConnection: first)
             log.info("Feed v\(version, privacy: .public): \(items.count, privacy: .public) items")
         case .watchCode(let token, let expiresAt):
             handOff(token: token, expiresAt: expiresAt)
         case .error(let code, _):
             log.error("Mac error \(code, privacy: .public)")
+        case .answer(let askId, let reply):
+            if !voice.deliver(askId: askId, reply: reply) {
+                log.info("Late voice answer dropped") // Siri already gave up; never log its words
+            }
         default:
             break
         }
@@ -138,34 +138,13 @@ final class PhoneModel {
     /// Tells the Mac how the user rated `item`: now when connected, otherwise with the next
     /// connection (at most `FeedCache.maxQueued` wait; the oldest go first).
     func mark(_ item: FeedItem, _ signal: FeedSignal) {
-        guard session.isConnected, !flushing, cache.queuedFeedback.isEmpty else {
-            return cache.enqueue(item.id, signal)
-        }
-        Task {
-            do {
-                try await session.send(.feedback(itemId: item.id, signal: signal))
-            } catch {
-                cache.enqueue(item.id, signal)
-            }
-        }
+        outbox.mark(item.id, signal, isConnected: session.isConnected, send: session.send)
     }
 
     /// Sends queued feedback in order, stopping at the first failure (the rest wait for the
     /// next connection).
     private func flush(using send: (Message) async throws -> Void) async {
-        guard !flushing else { return }
-        flushing = true
-        defer { flushing = false }
-        var sent = 0
-        while let next = cache.queuedFeedback.first {
-            do {
-                try await send(.feedback(itemId: next.itemId, signal: next.signal))
-            } catch {
-                break
-            }
-            if cache.queuedFeedback.first == next { cache.queuedFeedback.removeFirst() }
-            sent += 1
-        }
+        let sent = await outbox.flush(using: send)
         if sent > 0 { log.info("Sent \(sent, privacy: .public) queued feedback") }
     }
 

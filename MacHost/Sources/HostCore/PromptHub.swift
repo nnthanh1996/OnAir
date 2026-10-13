@@ -26,7 +26,19 @@ public final class PromptHub {
     public enum Event: Equatable, Sendable {
         case posted(Prompt)
         case closed(UUID, CloseReason)
+        /// A still-pending prompt shown again (remind later, escalate).
+        case realert(Prompt)
     }
+
+    /// Lets the user's approval flows answer a prompt before anyone is asked. Returns the option
+    /// to answer with, or nil to post the prompt as usual. An option that is not one of the
+    /// prompt's own is ignored.
+    @ObservationIgnored public var interceptor: (@MainActor (Prompt) -> Option?)?
+
+    /// Called with an answer chosen on the watch (`answer(...fromWatch: true)`), before the prompt
+    /// closes. Never called for the Mac panel, the Approvals window, Siri, or an interceptor (a
+    /// rule), so only watch choices are ever remembered.
+    @ObservationIgnored public var onWatchAnswer: (@MainActor (Prompt, Option) -> Void)?
 
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Outcome, Never>] = [:]
     @ObservationIgnored private var subscribers: [UUID: AsyncStream<Event>.Continuation] = [:]
@@ -48,7 +60,10 @@ public final class PromptHub {
 
     /// Publishes `prompt` and suspends until it is answered, expires or is cancelled.
     public func post(_ prompt: Prompt) async -> Outcome {
-        await withCheckedContinuation { continuation in
+        if let option = interceptor?(prompt), prompt.options.contains(option) {
+            return .answered(option)
+        }
+        return await withCheckedContinuation { continuation in
             waiters[prompt.id] = continuation
             pending.append(prompt)
             emit(.posted(prompt))
@@ -59,6 +74,14 @@ public final class PromptHub {
                 self?.resolve(id, .expired)
             }
         }
+    }
+
+    /// Re-delivers a pending prompt to the devices with its `repeatNo` raised, so a watch that
+    /// already shows it alerts again. Unknown or expired prompts are ignored.
+    public func realert(_ id: UUID) {
+        guard let index = pending.firstIndex(where: { $0.id == id }), Date.now < pending[index].expiresAt else { return }
+        pending[index].repeatNo = (pending[index].repeatNo ?? 0) + 1
+        emit(.realert(pending[index]))
     }
 
     /// Withdraws a prompt, e.g. because the requester disconnected.
@@ -72,13 +95,15 @@ public final class PromptHub {
     /// - First valid answer wins; any later answer for the same id fails with `.unknownPrompt`.
     /// - An answer at or after `expiresAt` must not count, even if the expiry timer hasn't fired yet.
     /// - An `optionId` that isn't one of the prompt's options is rejected and leaves the prompt pending.
-    public func answer(promptId: UUID, optionId: String, now: Date = .now) throws(AnswerError) -> Option {
+    /// - `fromWatch` is set only by `SessionRouter` for a watch's `.choose`; it lets the answer be remembered.
+    public func answer(promptId: UUID, optionId: String, now: Date = .now, fromWatch: Bool = false) throws(AnswerError) -> Option {
         guard let prompt = pending.first(where: { $0.id == promptId }) else { throw .unknownPrompt }
         guard now < prompt.expiresAt else {
             resolve(promptId, .expired) // the timer may not have fired yet; the waiter still needs an outcome
             throw .expired
         }
         guard let option = prompt.options.first(where: { $0.id == optionId }) else { throw .invalidOption }
+        if fromWatch { onWatchAnswer?(prompt, option) }
         resolve(promptId, .answered(option))
         return option
     }

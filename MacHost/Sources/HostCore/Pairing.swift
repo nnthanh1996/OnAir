@@ -53,7 +53,7 @@ public final class Pairing {
     }
 
     /// Suspends until the user approves or denies on the Mac (auto-deny after `timeout`).
-    func requestApproval(deviceName: String, role: DeviceRole = .watch, timeout: Duration = .seconds(60)) async -> Bool {
+    func requestApproval(deviceName: String, role: DeviceRole, timeout: Duration = .seconds(60)) async -> Bool {
         guard approval == nil else { return false }
         let request = UUID()
         return await withCheckedContinuation { continuation in

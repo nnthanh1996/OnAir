@@ -9,71 +9,9 @@ import Security
 /// survive a rebuild.
 @MainActor @Observable
 final class Permissions {
-    enum Status: Equatable {
-        case allowed
-        case denied
-        case notAsked
-        /// macOS can't tell yet (e.g. Music isn't running, or no watch connected yet).
-        case unknown(String)
-    }
-
-    enum Item: String, CaseIterable, Identifiable {
-        case keychain, bluetooth, localNetwork, music, fullDiskAccess
-        var id: Self { self }
-
-        var title: String {
-            switch self {
-            case .keychain: "Keychain"
-            case .bluetooth: "Bluetooth"
-            case .localNetwork: "Local Network"
-            case .music: "Automation: Music"
-            case .fullDiskAccess: "Full Disk Access"
-            }
-        }
-
-        var purpose: String {
-            switch self {
-            case .keychain: "Keeps this Mac's identity key and your saved tokens"
-            case .bluetooth: "Reaches your watch when Wi‑Fi isn't available"
-            case .localNetwork: "Talks to your watch over Wi‑Fi"
-            case .music: "Lets approved requests play or pause Music"
-            case .fullDiskAccess: "Lets OnAir read your Mac's notifications so it can rank them for your iPhone."
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .keychain: "key.fill"
-            case .bluetooth: "dot.radiowaves.left.and.right"
-            case .localNetwork: "network"
-            case .music: "music.note"
-            case .fullDiskAccess: "internaldrive"
-            }
-        }
-
-        /// The System Settings privacy page for this permission.
-        var settingsURL: URL {
-            let anchor = switch self {
-            case .keychain: "Privacy"
-            case .bluetooth: "Privacy_Bluetooth"
-            case .localNetwork: "Privacy_LocalNetwork"
-            case .music: "Privacy_Automation"
-            case .fullDiskAccess: "Privacy_AllFiles"
-            }
-            return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
-        }
-    }
-
-    /// How well macOS will remember permissions across rebuilds, by how the app is signed.
-    enum Signing: Equatable {
-        /// Temporary (ad-hoc) signature: macOS asks for everything again after each rebuild.
-        case temporary
-        /// Stable certificate without an Apple Team ID: privacy permissions are remembered,
-        /// but the Keychain ties access to each build and asks again.
-        case localCertificate
-        /// Apple Development/Developer ID certificate: everything is remembered.
-        case team(String)
-    }
+    typealias Status = PermissionStatus
+    typealias Item = PermissionItem
+    typealias Signing = SigningKind
 
     private(set) var statuses: [Item: Status] = [:]
     /// The Keychain dialog is up (or the Keychain is being read).
@@ -82,45 +20,41 @@ final class Permissions {
 
     @ObservationIgnored private let keychain: () -> KeychainAccess
     @ObservationIgnored private let unlockKeychain: () async -> Void
-    @ObservationIgnored private let anyWatchConnected: () -> Bool
+    @ObservationIgnored private let anyDeviceConnected: () -> Bool
     @ObservationIgnored private let fullDiskAccess: @Sendable () -> Bool
     @ObservationIgnored private let touchNotifications: @Sendable () -> Void
+    @ObservationIgnored private var fullDiskAccessRecheck = FullDiskAccessRecheck()
 
-    /// `fullDiskAccess` and `touchNotifications` default to the real notification database;
-    /// tests pass fakes so they never read it.
+    /// `fullDiskAccess` and `touchNotifications` default to the real notification database.
+    /// The decisions behind each status live in `PermissionRules` (HostCore), which is tested;
+    /// this class only reads the system and asks.
     init(keychain: @escaping () -> KeychainAccess, unlockKeychain: @escaping () async -> Void,
-         anyWatchConnected: @escaping () -> Bool,
+         anyDeviceConnected: @escaping () -> Bool,
          fullDiskAccess: @escaping @Sendable () -> Bool = { NotificationReader().hasAccess() },
          touchNotifications: @escaping @Sendable () -> Void = { _ = try? NotificationReader().read(after: .max) }) {
         self.keychain = keychain
         self.unlockKeychain = unlockKeychain
-        self.anyWatchConnected = anyWatchConnected
+        self.anyDeviceConnected = anyDeviceConnected
         self.fullDiskAccess = fullDiskAccess
         self.touchNotifications = touchNotifications
         refresh()
     }
 
-    func refresh() {
-        statuses[.keychain] = switch keychain() {
-        case .allowed: .allowed
-        case .failed: .denied
-        case .waiting: .unknown("Waiting for you: enter your password and click Always Allow")
-        case .notNeeded: .notAsked
-        }
-        statuses[.bluetooth] = switch CBManager.authorization {
-        case .allowedAlways: .allowed
-        case .denied, .restricted: .denied
-        default: .notAsked
-        }
-        statuses[.localNetwork] = anyWatchConnected() ? .allowed : .unknown("Shown once a watch connects")
+    /// Reads every status again. Full Disk Access is only checked again on activation when the
+    /// user may have changed it (see `FullDiskAccessRecheck`).
+    func refresh(_ trigger: FullDiskAccessRecheck.Trigger = .explicit) {
+        statuses[.keychain] = PermissionRules.status(forKeychain: keychain())
+        statuses[.bluetooth] = PermissionRules.status(forBluetooth: CBManager.authorization)
+        statuses[.localNetwork] = PermissionRules.status(forLocalNetwork: anyDeviceConnected())
         statuses[.music] = Self.musicStatus(ask: false)
         signing = Self.currentSigning()
-        // Opening the notification database copies it, so never on the main actor; the row
-        // updates when the check finishes.
+        // Opening the notification database copies it, so never on the main actor and not on
+        // every activation; the row updates when the check finishes.
+        guard fullDiskAccessRecheck.shouldCheck(trigger) else { return }
         let check = fullDiskAccess
         Task { [weak self] in
             let allowed = await Task.detached { check() }.value
-            self?.statuses[.fullDiskAccess] = allowed ? .allowed : .denied
+            self?.statuses[.fullDiskAccess] = PermissionRules.status(forFullDiskAccess: allowed)
         }
     }
 
@@ -131,15 +65,21 @@ final class Permissions {
             // Asking again shows the macOS dialog; it can't be granted from System Settings.
             await unlockKeychain()
         case (.music, .notAsked), (.music, .unknown):
+            // Asking needs Music running: launch it and give it a moment, without blocking a thread.
+            if Self.launchMusicIfNeeded() { try? await Task.sleep(for: .seconds(2)) }
             // Blocks while the consent dialog is up, so off the main actor.
             _ = await Task.detached { Self.musicStatus(ask: true) }.value
         case (.fullDiskAccess, _):
-            // Trying the database once makes macOS list OnAir under Full Disk Access, so the
-            // user only has to flip its switch.
+            // Trying the database once usually makes macOS list OnAir under Full Disk Access.
+            // It doesn't always, so also reveal the app: the user can drag it into the list
+            // or add it with the + button.
             let touch = touchNotifications
             await Task.detached { touch() }.value
+            fullDiskAccessRecheck.openedSettings()
             NSWorkspace.shared.open(item.settingsURL)
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         default:
+            fullDiskAccessRecheck.openedSettings()
             NSWorkspace.shared.open(item.settingsURL)
         }
         refresh()
@@ -147,40 +87,37 @@ final class Permissions {
 
     /// Asks for everything still unanswered in one sitting, so macOS won't interrupt later.
     func requestAllMissing() async {
-        for item in [Item.keychain, .music] where statuses[item] != .allowed && !(item == .keychain && keychainWaiting) {
+        for item in PermissionRules.missingToRequest(statuses: statuses, keychainWaiting: keychainWaiting) {
             await request(item)
         }
     }
 
     // MARK: System checks
 
-    /// Apple Events consent for Music. Asking launches Music if it isn't running.
+    nonisolated private static let musicBundleID = "com.apple.Music"
+
+    /// Launches Music in the background unless it's running; true when it launched it.
+    private static func launchMusicIfNeeded() -> Bool {
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: musicBundleID).isEmpty,
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: musicBundleID)
+        else { return false }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        return true
+    }
+
+    /// Apple Events consent for Music; `ask` shows the consent dialog (Music must be running).
     nonisolated private static func musicStatus(ask: Bool) -> Status {
-        let bundleID = "com.apple.Music"
-        if ask, NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty,
-           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            NSWorkspace.shared.openApplication(at: url, configuration: {
-                let configuration = NSWorkspace.OpenConfiguration()
-                configuration.activates = false
-                return configuration
-            }())
-            Thread.sleep(forTimeInterval: 2)
-        }
+        let bundleID = musicBundleID
         var target = AEAddressDesc()
         let data = Array(bundleID.utf8)
         guard AECreateDesc(typeApplicationBundleID, data, data.count, &target) == noErr else { return .unknown("") }
         defer { AEDisposeDesc(&target) }
-        switch AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, ask) {
-        case noErr: return .allowed
-        case OSStatus(errAEEventNotPermitted): return .denied
-        case OSStatus(errAEEventWouldRequireUserConsent): return .notAsked
-        case OSStatus(procNotFound): return .unknown("Checked when Music is running")
-        default: return .unknown("")
-        }
+        return PermissionRules.status(forAutomation: AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, ask))
     }
 
-    /// Privacy permissions follow the signing certificate; Keychain access is only stable with
-    /// an Apple Team ID (otherwise the Keychain records each build's cdhash).
+    /// Reads this app's signature; `PermissionRules.signing` decides what it means.
     nonisolated private static func currentSigning() -> Signing {
         var code: SecCode?
         var staticCode: SecStaticCode?
@@ -192,8 +129,7 @@ final class Permissions {
         else { return .temporary }
         let flags = (info[kSecCodeInfoFlags as String] as? UInt32) ?? 0
         let certificates = info[kSecCodeInfoCertificates as String] as? [SecCertificate] ?? []
-        guard flags & SecCodeSignatureFlags.adhoc.rawValue == 0, !certificates.isEmpty else { return .temporary }
-        if let team = info[kSecCodeInfoTeamIdentifier as String] as? String { return .team(team) }
-        return .localCertificate
+        return PermissionRules.signing(flags: flags, hasCertificates: !certificates.isEmpty,
+                                       teamID: info[kSecCodeInfoTeamIdentifier as String] as? String)
     }
 }

@@ -60,7 +60,7 @@ struct GeneratedStep {
     @Guide(description: "The action to take", .anyOf(ActionID.allCases.map(\.rawValue)))
     var action: String
 
-    @Guide(description: "App name for openApp, exact shortcut name for runShortcut, empty otherwise")
+    @Guide(description: "App name for openApp, exact shortcut name for runShortcut, words from the item's title for markImportant and markNotImportant, theme name for setTheme, the option the user said for answerPrompt, empty otherwise")
     var argument: String
 }
 

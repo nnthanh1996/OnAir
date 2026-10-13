@@ -3,6 +3,9 @@ import Observation
 import OnAirKit
 import WatchConnectivity
 
+/// UserDefaults key (persisted) for `WatchBridge.unpairedFingerprint`.
+private let unpairedDefaultsKey = "unpairedMac"
+
 /// Hands a Mac's pairing link to the watch app over WatchConnectivity. The phone never keeps
 /// the link: the watch pairs with the Mac itself, and the user approves it on the Mac.
 @MainActor @Observable
@@ -35,7 +38,7 @@ final class WatchBridge: NSObject {
     private(set) var watchAppOpen = false
     /// Fingerprint of the Mac the watch was told to forget. Its pairing stays hidden until the
     /// watch reports it's gone, since the watch may not be running to act on the request yet.
-    private(set) var unpairedFingerprint = UserDefaults.standard.string(forKey: "unpairedMac")
+    private(set) var unpairedFingerprint = UserDefaults.standard.string(forKey: unpairedDefaultsKey)
     /// File data of the theme the watch should use; re-sent once the session is up.
     @ObservationIgnored private var themeData: Data?
     /// File data of every installed theme, offered on the watch's own picker.
@@ -66,10 +69,8 @@ final class WatchBridge: NSObject {
     /// Validates `link` and sends it to the watch.
     func send(_ link: String) {
         let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: link), let info = PairingInfo(url: url) else {
-            return status = .failed("That isn't a OnAir pairing code. Use the QR code from Pair a device… on your Mac.")
-        }
-        guard info.expiresAt > .now else {
+        guard let info = PairingInfo(link: link) else { return status = .failed(PairingInfo.notACodeMessage) }
+        guard !info.isExpired() else {
             return status = .failed("This pairing code has expired. Click Pair a device… on your Mac again.")
         }
         let session = WCSession.default
@@ -80,7 +81,7 @@ final class WatchBridge: NSObject {
         }
 
         setUnpaired(nil) // pairing (again) with a Mac ends any earlier unpair
-        let payload = ["pairURL": link]
+        let payload = [CompanionKey.pairURL: link]
         status = .sending
         guard session.isReachable else {
             session.transferUserInfo(payload)
@@ -89,7 +90,7 @@ final class WatchBridge: NSObject {
         // WatchConnectivity calls these on its own queue. `@Sendable` keeps them from inheriting
         // this class's main-actor isolation, which Swift checks at runtime (it would trap).
         session.sendMessage(payload, replyHandler: { @Sendable reply in
-            let received = reply["received"] as? Bool ?? false
+            let received = reply[CompanionKey.received] as? Bool ?? false
             Task { @MainActor in self.status = received ? .delivered : .failed("The watch didn't accept the code") }
         }, errorHandler: { @Sendable _ in
             // Lost reachability mid-send: fall back to the queued transfer.
@@ -110,7 +111,7 @@ extension WatchBridge {
         }
         setUnpaired(mac.fingerprint)
         status = .idle
-        let payload = ["unpair": mac.fingerprint]
+        let payload = [CompanionKey.unpair: mac.fingerprint]
         guard session.isReachable else { return _ = session.transferUserInfo(payload) }
         // As in `send`: with a reply (the watch answers messages that expect one), and `@Sendable`
         // so the closures don't inherit this class's main-actor isolation.
@@ -121,7 +122,7 @@ extension WatchBridge {
 
     fileprivate func setUnpaired(_ fingerprint: String?) {
         unpairedFingerprint = fingerprint
-        UserDefaults.standard.set(fingerprint, forKey: "unpairedMac")
+        UserDefaults.standard.set(fingerprint, forKey: unpairedDefaultsKey)
     }
 
     /// Takes a newer report from the watch; once it no longer shows the Mac we asked it to
@@ -152,7 +153,7 @@ extension WatchBridge {
             self?.finishReconnect(.failed("Your watch couldn't reach the Mac"))
         }
         // `@Sendable` so the handlers don't inherit this class's main-actor isolation (see `send`).
-        session.sendMessage([Self.reconnectKey: true], replyHandler: { @Sendable _ in }, errorHandler: { @Sendable _ in
+        session.sendMessage([CompanionKey.reconnect: true], replyHandler: { @Sendable _ in }, errorHandler: { @Sendable _ in
             Task { @MainActor in self.finishReconnect(.failed("Couldn't reach your watch. Open OnAir on it and try again.")) }
         })
     }
@@ -170,11 +171,8 @@ extension WatchBridge {
         }
     }
 
-    /// Message key the watch's `PhoneLink` reacts to by reconnecting.
-    private static let reconnectKey = "reconnect"
-
     fileprivate func updateWatchState(_ context: [String: Any]) {
-        if let data = context[WatchSnapshot.contextKey] as? Data, let snapshot = try? WatchSnapshot.decode(data) {
+        if let data = context[CompanionKey.snapshot] as? Data, let snapshot = try? WatchSnapshot.decode(data) {
             received(snapshot)
         }
         watchAppOpen = WCSession.default.isReachable
@@ -196,7 +194,7 @@ extension WatchBridge {
     fileprivate func publishTheme() {
         let session = WCSession.default
         guard let themeData, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
-        try? session.updateApplicationContext(["theme": themeData, "themes": libraryData])
+        try? session.updateApplicationContext([CompanionKey.theme: themeData, CompanionKey.themes: libraryData])
     }
 }
 
@@ -209,7 +207,7 @@ extension WatchBridge: WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
-        let data = context[WatchSnapshot.contextKey] as? Data
+        let data = context[CompanionKey.snapshot] as? Data
         Task { @MainActor in
             if let data, let snapshot = try? WatchSnapshot.decode(data) { self.received(snapshot) }
             self.watchAppOpen = WCSession.default.isReachable
@@ -229,7 +227,7 @@ extension WatchBridge: WCSessionDelegate {
     }
 
     private nonisolated func applyThemeChoice(_ payload: [String: Any]) {
-        guard let id = payload["themeID"] as? String else { return }
+        guard let id = payload[CompanionKey.themeID] as? String else { return }
         Task { @MainActor in self.onThemeChosen?(id) }
     }
 

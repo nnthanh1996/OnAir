@@ -8,6 +8,8 @@ final class WatchModel {
     typealias Status = MacSession.Status
 
     @ObservationIgnored let session: MacSession
+    /// One spoken request at a time, for Siri's "Ask OnAir".
+    @ObservationIgnored let voice: VoiceTurn
     /// The link to the Mac, shared with the iPhone's implementation.
     var status: Status { session.status }
     /// Pending decisions, oldest first.
@@ -56,14 +58,13 @@ final class WatchModel {
     @ObservationIgnored private var bannerReset: Task<Void, Never>?
     /// APNs token, so the Mac can wake us when a decision arrives while we're suspended.
     @ObservationIgnored private var pushToken: Data?
+    /// A prompt Siri said to approve that hasn't arrived yet; it goes first when it does.
+    @ObservationIgnored private var frontPrompt: UUID?
 
     /// This watch's state for the iPhone app.
     var snapshot: WatchSnapshot {
         let pairedMac = mac.map { mac in
-            WatchSnapshot.PairedMac(
-                name: mac.hosts.first.map { $0.hasSuffix(".local") ? String($0.dropLast(6)) : $0 } ?? "Mac",
-                fingerprint: (try? mac.key().keyId.prefix(8)).map(String.init) ?? "?"
-            )
+            WatchSnapshot.PairedMac(name: mac.displayName, fingerprint: mac.fingerprint ?? "?")
         }
         let connection: WatchSnapshot.Connection = switch status {
         case .unpaired: .unpaired
@@ -80,7 +81,9 @@ final class WatchModel {
     }
 
     init() {
-        session = MacSession(role: .watch, deviceName: { WKInterfaceDevice.current().name })
+        let session = MacSession(role: .watch, deviceName: { WKInterfaceDevice.current().name })
+        self.session = session
+        voice = VoiceTurn(session: session)
         session.onStatusChange = { [weak self] in self?.sessionChanged() }
         session.onSessionStart = { [weak self] in
             // The Mac is the source of truth: drop what we had (some may have closed while we
@@ -99,6 +102,7 @@ final class WatchModel {
 
     /// The session's status or notice changed: refresh the iPhone's snapshot and mirror the notice.
     private func sessionChanged() {
+        if !session.isConnected { voice.connectionLost() } // Siri hears "lost" now, not after the wait
         if session.notice != lastNotice {
             lastNotice = session.notice
             banner = session.notice
@@ -132,12 +136,19 @@ final class WatchModel {
         case .prompt(let prompt):
             guard prompt.expiresAt > .now else { return }
             if let app = prompt.app { lastApp = app }
+            // A reminder from the Mac (remind later, escalate) raises `repeatNo`: alert again even
+            // though this prompt is already shown. A plain resend on sync keeps it the same.
+            let known = prompts.first(where: { $0.id == prompt.id })
+            let realerted = (prompt.repeatNo ?? 0) > (known?.repeatNo ?? 0)
             if let index = prompts.firstIndex(where: { $0.id == prompt.id }) {
                 prompts[index] = prompt
+            } else if prompt.id == frontPrompt {
+                prompts.insert(prompt, at: 0)
+                frontPrompt = nil
             } else {
                 prompts.append(prompt)
             }
-            if notified.insert(prompt.id).inserted {
+            if notified.insert(prompt.id).inserted || realerted {
                 WKInterfaceDevice.current().play(.notification)
             }
         case .promptClosed(let id, _):
@@ -160,29 +171,23 @@ final class WatchModel {
         case .error(_, let message):
             thinking = false
             show(message)
+        case .answer(let askId, let reply):
+            thinking = false
+            // Siri gave up waiting (or the request came from elsewhere): show it instead.
+            if !voice.deliver(askId: askId, reply: reply) { show(reply.speech) }
         default:
             break
         }
     }
 
-    enum AskError: Error {
-        case notPaired, unreachable
-    }
-
-    /// Sends a request (dictated to Siri) to the Mac, connecting first if needed. Its model
-    /// proposes a plan, which comes back as a normal prompt to approve; the outcome arrives
-    /// as the banner.
-    func ask(_ text: String) async throws(AskError) {
-        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !request.isEmpty else { return }
-        guard mac != nil else { throw .notPaired }
-        guard await session.waitUntilConnected(timeout: .seconds(8)) else { throw .unreachable }
-        do {
-            thinking = true
-            try await session.send(.ask(id: UUID(), text: String(request.prefix(500))))
-        } catch {
-            thinking = false
-            throw .unreachable
+    /// Siri said "Approve it on your watch": that question goes first. It may still be on its
+    /// way from the Mac, so remember it until it arrives.
+    func bringToFront(_ promptId: UUID?) {
+        guard let promptId else { return }
+        if let index = prompts.firstIndex(where: { $0.id == promptId }) {
+            prompts.insert(prompts.remove(at: index), at: 0)
+        } else {
+            frontPrompt = promptId
         }
     }
 
@@ -230,7 +235,9 @@ final class WatchModel {
     }
 
     /// Drops prompts whose deadline passed while no `promptClosed` arrived (e.g. offline).
+    /// Called every second: mutating `prompts` even with nothing to drop redraws every screen that reads it.
     func pruneExpired(now: Date = .now) {
+        guard prompts.contains(where: { $0.expiresAt <= now }) else { return }
         prompts.removeAll { $0.expiresAt <= now }
     }
 }

@@ -15,7 +15,7 @@ struct MenuPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             header
 
-            let problems = host.errors + [answerError, host.bluetooth?.problem, host.pushNotifier?.lastError].compactMap { $0 }
+            let problems = host.problems.merged(with: [answerError, host.bluetooth?.problem, host.pushNotifier?.lastError])
             if !problems.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(problems, id: \.self) { problem in
@@ -78,13 +78,9 @@ struct MenuPanel: View {
     }
 
     private var summary: String {
-        let paired = host.registry.devices.count
-        let online = host.router?.connected.count ?? 0
-        switch (paired, online) {
-        case (0, _): return "No watch paired"
-        case (_, 0): return paired == 1 ? "1 watch paired, not connected" : "\(paired) watches paired, none connected"
-        default: return online == 1 ? "1 watch connected" : "\(online) watches connected"
-        }
+        ConnectionSummary.menuLine(paired: host.registry.devices.map(\.role),
+                                   connected: host.router?.connected ?? [:],
+                                   role: host.registry.role(for:))
     }
 
     private func openMainWindow() {
@@ -144,9 +140,7 @@ struct DevicesList: View {
                         Text(device.name.isEmpty ? (isPhone ? "Unnamed iPhone" : "Unnamed watch") : device.name)
                         HStack(spacing: 5) {
                             Circle().fill(link == nil ? Color.gray : Color.green).frame(width: 7, height: 7)
-                            if !compact { Text(isPhone ? "iPhone ·" : "Watch ·") }
-                            Text(link.map { "Connected · \($0.rawValue)" } ?? "Not connected")
-                            if !compact, link == nil { lastSeen(device) }
+                            detail(device, link: link)
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -154,6 +148,7 @@ struct DevicesList: View {
                     Spacer()
                     if !compact {
                         Button("Remove", role: .destructive) { host.revoke(device) }
+                            .buttonStyle(.glass)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -161,13 +156,16 @@ struct DevicesList: View {
         }
     }
 
-    @ViewBuilder
-    private func lastSeen(_ device: Device) -> some View {
+    /// One line of text, so the dots sit evenly and a narrow card wraps it as a sentence.
+    private func detail(_ device: Device, link: LinkKind?) -> Text {
+        let state = Text(link.map { "Connected · \($0.rawValue)" } ?? "Not connected")
+        guard !compact else { return state }
+        let kind = device.role == .phone ? "iPhone" : "Watch"
+        guard link == nil else { return Text("\(kind) · \(state)") }
         if let date = host.router?.lastSeen[device.keyId] {
-            Text("· last seen \(date, style: .relative) ago")
-        } else {
-            Text("· not seen since OnAir started")
+            return Text("\(kind) · \(state) · last seen \(date, style: .relative) ago")
         }
+        return Text("\(kind) · \(state) · not seen since OnAir started")
     }
 }
 
@@ -208,7 +206,7 @@ struct HostPairingCard: View {
         } label: {
             Label("Pair a device…", systemImage: "plus.circle.fill").frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.glassProminent)
         .tint(.orange)
         .controlSize(.large)
     }

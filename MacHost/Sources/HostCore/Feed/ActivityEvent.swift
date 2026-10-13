@@ -24,9 +24,11 @@ public struct ActivityEvent: Sendable, Equatable, Identifiable {
     public var body: String
     public var date: Date
     public var grouped: Int
+    /// Something is waiting on the user (set by `onair notify --level attention`).
+    public var needsAttention: Bool
 
     public init(id: String, source: ActivitySource, kind: Kind, bundleID: String?, appName: String?, sender: String?,
-                title: String, body: String, date: Date, grouped: Int) {
+                title: String, body: String, date: Date, grouped: Int, needsAttention: Bool = false) {
         self.id = id
         self.source = source
         self.kind = kind
@@ -37,5 +39,6 @@ public struct ActivityEvent: Sendable, Equatable, Identifiable {
         self.body = body
         self.date = date
         self.grouped = grouped
+        self.needsAttention = needsAttention
     }
 }
