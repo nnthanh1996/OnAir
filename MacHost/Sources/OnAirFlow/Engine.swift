@@ -159,9 +159,7 @@ public struct Engine: Sendable {
                   let have = event.risk.flatMap(Catalog.riskLevels.firstIndex(of:)) else { return false }
             return have <= limit
         case "cond.time":
-            guard let from = node.int("from"), let to = node.int("to"), from != to else { return false }
-            let hour = calendar.component(.hour, from: event.date)
-            return from < to ? (from <= hour && hour < to) : (hour >= from || hour < to)
+            return TimeWindow(node)?.matches(event.date, calendar: calendar) ?? false
         case "cond.keyword":
             guard let words = node.list("words") else { return false }
             let text = event.text.lowercased()

@@ -49,6 +49,7 @@ public enum FlowValidator {
                 issues.append(.missingParam(node: node.id, name: spec.name))
             }
             if node.kind == KindID.state { issues += behaviorIssues(node, scope: flow.scope) }
+            if node.kind == KindID.time { issues += timeIssues(node) }
         }
 
         let triggers = flow.nodes.filter { catalog[$0.kind]?.category == .trigger }
@@ -81,6 +82,14 @@ public enum FlowValidator {
 
         if hasCycle(flow, catalog: catalog) { issues.append(.cycle) }
         return ValidationReport(issues: issues, riskyNodes: risky)
+    }
+
+    /// The Time window rules `ParamSpec` cannot express: hours come as a pair and differ.
+    private static func timeIssues(_ node: Node) -> [FlowIssue] {
+        let hasFrom = node.params["from"] != nil, hasTo = node.params["to"] != nil
+        if hasFrom != hasTo { return [.missingParam(node: node.id, name: hasFrom ? "to" : "from")] }
+        if let from = node.int("from"), from == node.int("to") { return [.badParam(node: node.id, name: "to")] }
+        return []
     }
 
     private static func behaviorIssues(_ node: Node, scope: Flow.Scope) -> [FlowIssue] {

@@ -50,8 +50,9 @@ struct PresentationTests {
 
     @Test func fieldsFollowTheParamSchema() throws {
         let time = Inspector.fields(for: try #require(catalog["cond.time"]))
-        #expect(time.map(\.label) == ["From", "To"])
-        #expect(time.allSatisfy { $0.control == .number(0...23) && $0.required })
+        #expect(time.map(\.label) == ["From", "To", "Days"])
+        #expect(time.filter { $0.label != "Days" }.allSatisfy { $0.control == .number(0...23) && !$0.required })
+        #expect(time.allSatisfy { !$0.required })
 
         let risk = Inspector.fields(for: try #require(catalog["cond.risk"]))
         #expect(risk.first?.control == .picker(["low", "medium", "high"]))

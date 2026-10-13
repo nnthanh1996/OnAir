@@ -9,6 +9,7 @@ public enum NodeRisk: String, Codable, Sendable { case safe, risky }
 public enum KindID {
     public static let state = "state.named"
     public static let any = "state.any"
+    public static let time = "cond.time"
 }
 
 public struct ParamSpec: Sendable, Equatable {
@@ -34,7 +35,9 @@ public struct ParamSpec: Sendable, Equatable {
         case (.int, .int(let i)): range?.contains(i) ?? true
         case (.bool, .bool): true
         case (.choice, .choice(let c)): choices.contains(c)
-        case (.list, .list(let l)): !l.isEmpty
+        case (.list, .list(let l)):
+            // A list with `choices` (the Time window's days) holds each choice at most once.
+            !l.isEmpty && (choices.isEmpty || (l.allSatisfy(choices.contains) && Set(l).count == l.count))
         case (.duration, .duration(let d)): d.isFinite && d > 0 && (durationRange?.contains(d) ?? true)
         default: false
         }
