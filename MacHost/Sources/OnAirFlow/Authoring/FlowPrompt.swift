@@ -37,6 +37,10 @@ public enum FlowPrompt {
         before are conditions; Answered before only checks a remembered answer, follow it with Auto-allow \
         or Auto-deny to answer.
 
+        Time window checks the time the event happened. Set from and to together (hours 0-23; to is \
+        not included), or leave both out for all day. days is optional; leave it out for every day. A \
+        window that runs past midnight belongs to the day it starts on.
+
         How to answer:
         - Give the rule a short name.
         - Give each block a short unique key such as a, b, c. Never use the key "\(FlowSpec.startKey)" for a block.
@@ -69,7 +73,7 @@ public enum FlowPrompt {
         case .int: spec.range.map { "whole number \($0.lowerBound)-\($0.upperBound)" } ?? "whole number"
         case .bool: "yes or no"
         case .choice: "one of " + spec.choices.joined(separator: ", ")
-        case .list: "words separated by commas"
+        case .list: spec.choices.isEmpty ? "words separated by commas" : "some of " + spec.choices.joined(separator: ", ") + " separated by commas"
         case .duration: spec.durationRange.map { "seconds, \(Int($0.lowerBound)) to \(Int($0.upperBound))" } ?? "seconds"
         }
         return "\(spec.name) (\(type)\(spec.required ? "" : ", optional"))"

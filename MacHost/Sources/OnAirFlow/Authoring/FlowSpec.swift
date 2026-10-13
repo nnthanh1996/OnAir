@@ -153,7 +153,11 @@ public struct FlowSpec: Equatable, Sendable {
             }
         case .choice: value = spec.choices.first { $0.caseInsensitiveCompare(text) == .orderedSame }.map(Param.choice)
         case .list:
-            value = .list(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+            let words = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            // A list with fixed choices (days) is matched case-insensitively; `accepts` rejects the rest.
+            value = .list(spec.choices.isEmpty ? words : words.map { word in
+                spec.choices.first { $0.caseInsensitiveCompare(word) == .orderedSame } ?? word
+            })
         case .duration: value = Double(text).flatMap { $0.isFinite ? Param.duration($0) : nil }
         }
         return value.flatMap { spec.accepts($0) ? $0 : nil }
@@ -166,7 +170,7 @@ public struct FlowSpec: Equatable, Sendable {
         case .int: spec.range.map { "a whole number from \($0.lowerBound) to \($0.upperBound)" } ?? "a whole number"
         case .bool: "yes or no"
         case .choice: "one of " + spec.choices.joined(separator: ", ")
-        case .list: "words separated by commas"
+        case .list: spec.choices.isEmpty ? "words separated by commas" : "some of " + spec.choices.joined(separator: ", ") + ", separated by commas"
         case .duration:
             "a number of seconds" + (spec.durationRange.map { " (\(Int($0.lowerBound)) to \(Int($0.upperBound)) seconds)" } ?? "")
         }

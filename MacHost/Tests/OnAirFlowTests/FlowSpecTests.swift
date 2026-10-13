@@ -24,6 +24,22 @@ import Testing
         do { _ = try s.build(); return nil } catch AuthoringFailure.invalid(let messages) { return messages } catch { return nil }
     }
 
+    @Test func timeWindowDaysBuildFromWordsAndRejectBadNames() throws {
+        func built(_ days: String) throws -> Node {
+            let s = spec(scope: .approval, blocks: [block("t", "cond.time", ["from": "9", "to": "18", "days": days])],
+                         links: [link("start", "t")])
+            return try s.build().nodes.first { $0.kind == "cond.time" }!
+        }
+        #expect(try built("mon, fri").list("days") == ["mon", "fri"])
+        #expect(try built("Mon,FRI").list("days") == ["mon", "fri"])
+        for bad in ["monday", "mon,xyz", "mon, mon", ""] {
+            #expect(throws: AuthoringFailure.self) { try built(bad) }
+        }
+        // days alone, no hours, is allowed
+        let s = spec(scope: .approval, blocks: [block("t", "cond.time", ["days": "sat, sun"])], links: [link("start", "t")])
+        #expect(try s.build().nodes.first { $0.kind == "cond.time" }?.params == ["days": .list(["sat", "sun"])])
+    }
+
     // MARK: a good rule
 
     @Test func buildsAValidDisabledDraft() throws {

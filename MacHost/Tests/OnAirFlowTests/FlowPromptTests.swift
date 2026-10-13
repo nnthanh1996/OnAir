@@ -8,7 +8,8 @@ import Testing
         for kind in Catalog.v1.authorableKinds {
             #expect(text.contains(kind.id), "missing \(kind.id)")
         }
-        #expect(text.contains("cond.time: Time window. Settings: from (whole number 0-23), to (whole number 0-23). Outputs: yes, no."))
+        #expect(text.contains("- cond.time: Time window. Settings: from (whole number 0-23, optional), to (whole number 0-23, optional), days (some of mon, tue, wed, thu, fri, sat, sun separated by commas, optional). Outputs: yes, no."))
+        #expect(text.contains("Time window checks the time the event happened"))
         #expect(text.contains("atMost (one of low, medium, high)"))
     }
 
