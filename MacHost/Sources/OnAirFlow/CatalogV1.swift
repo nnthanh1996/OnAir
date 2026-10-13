@@ -4,6 +4,9 @@ extension Catalog {
     static let urgencyLevels = ["urgent", "high", "normal", "low"]
     static let riskLevels = ["low", "medium", "high"]
     static let sources = ["macApp", "terminal", "claudeCode", "otherAgent"]
+    static let behaviors = ["none", "hold", "mute", "remember", "remindLater", "escalate"]
+    /// Conditions added in round 1; the link picker marks them NEW.
+    public static let newKindIDs: Set<String> = ["cond.repeated", "cond.command", "cond.answered"]
     private static let yesNo = ["yes", "no"]
     private static let both: Set<Flow.Scope> = [.feed, .approval]
 
@@ -29,9 +32,21 @@ extension Catalog {
                  ports: yesNo),
         NodeKind(id: "cond.keyword", title: "Text has a word", category: .condition, scopes: both,
                  params: [ParamSpec("words", .list)], ports: yesNo),
+        NodeKind(id: "cond.repeated", title: "Repeated", category: .condition, scopes: both,
+                 params: [ParamSpec("count", .int, range: 2...20),
+                          ParamSpec("within", .duration, seconds: 60...86_400),
+                          ParamSpec("by", .choice, choices: ["app", "sender"])], ports: yesNo),
+        NodeKind(id: "cond.command", title: "Command contains", category: .condition, scopes: [.approval],
+                 params: [ParamSpec("words", .list)], ports: yesNo),
+        NodeKind(id: "cond.answered", title: "Answered before", category: .condition, scopes: [.approval],
+                 params: [ParamSpec("within", .duration, seconds: 60...7_200),
+                          ParamSpec("answer", .choice, choices: ["allow", "deny", "any"])], ports: yesNo),
 
         NodeKind(id: KindID.state, title: "State", category: .state, scopes: both,
-                 params: [ParamSpec("name", .string), ParamSpec("after", .duration, required: false)],
+                 params: [ParamSpec("name", .string), ParamSpec("after", .duration, required: false, seconds: 60...86_400),
+                          ParamSpec("behavior", .choice, choices: behaviors, required: false),
+                          ParamSpec("delay", .duration, required: false, seconds: 60...86_400),
+                          ParamSpec("escalateTo", .choice, choices: ["watch", "iphone"], required: false)],
                  ports: ["next", "timeout"]),
         NodeKind(id: KindID.any, title: "Any state", category: .state, scopes: both, ports: ["next"]),
 

@@ -180,6 +180,38 @@ import Testing
         #expect(flow.nodes.allSatisfy { $0.x.truncatingRemainder(dividingBy: CanvasGeometry.grid) == 0
             && $0.y.truncatingRemainder(dividingBy: CanvasGeometry.grid) == 0 })
     }
+    @Test func roundOneStateBehaviorAndConditions() throws {
+        let ok = spec(blocks: [block("a", "state.named", ["name": "Held", "behavior": "hold", "after": "900"])],
+                      links: [link("start", "a")])
+        #expect(try ok.build().nodes.last?.choice("behavior") == "hold")
+
+        let noAfter = spec(blocks: [block("a", "state.named", ["name": "Held", "behavior": "hold"])],
+                           links: [link("start", "a")])
+        #expect(invalidMessages(noAfter) != nil)
+
+        let tinyAfter = spec(blocks: [block("a", "state.named", ["name": "Held", "behavior": "hold", "after": "5"])],
+                             links: [link("start", "a")])
+        #expect(throws: AuthoringFailure.badSetting(block: "a", name: "after",
+                                                    expected: "a number of seconds (60 to 86400 seconds)")) {
+            try tinyAfter.build()
+        }
+
+        let shortWindow = spec(scope: .approval, blocks: [
+            block("a", "cond.repeated", ["count": "3", "within": "30", "by": "app"]), block("x", "action.askOnWatch")],
+            links: [link("start", "a"), link("a", "yes", "x")])
+        #expect(throws: AuthoringFailure.badSetting(block: "a", name: "within",
+                                                    expected: "a number of seconds (60 to 86400 seconds)")) {
+            try shortWindow.build()
+        }
+
+        let badAnswer = spec(scope: .approval, blocks: [
+            block("a", "cond.answered", ["within": "600", "answer": "maybe"]), block("x", "action.askOnWatch")],
+            links: [link("start", "a"), link("a", "yes", "x")])
+        #expect(throws: AuthoringFailure.badSetting(block: "a", name: "answer",
+                                                    expected: "one of allow, deny, any")) {
+            try badAnswer.build()
+        }
+    }
 }
 
 private extension Result {

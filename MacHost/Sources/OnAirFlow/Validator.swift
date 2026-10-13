@@ -40,11 +40,15 @@ public enum FlowValidator {
                     issues.append(.unknownParam(node: node.id, name: name))
                     continue
                 }
-                if !spec.accepts(node.params[name]!) { issues.append(.badParam(node: node.id, name: name)) }
+                // A legacy timer (`after`) keeps validating whatever its length; only a hold needs 1 min…24 h.
+                var checked = spec
+                if node.kind == KindID.state, name == "after", StateBehavior.of(node) != .hold { checked.durationRange = nil }
+                if !checked.accepts(node.params[name]!) { issues.append(.badParam(node: node.id, name: name)) }
             }
             for spec in kind.params where spec.required && node.params[spec.name] == nil {
                 issues.append(.missingParam(node: node.id, name: spec.name))
             }
+            if node.kind == KindID.state { issues += behaviorIssues(node, scope: flow.scope) }
         }
 
         let triggers = flow.nodes.filter { catalog[$0.kind]?.category == .trigger }
@@ -77,6 +81,21 @@ public enum FlowValidator {
 
         if hasCycle(flow, catalog: catalog) { issues.append(.cycle) }
         return ValidationReport(issues: issues, riskyNodes: risky)
+    }
+
+    private static func behaviorIssues(_ node: Node, scope: Flow.Scope) -> [FlowIssue] {
+        guard let raw = node.choice("behavior"), let behavior = StateBehavior(rawValue: raw) else { return [] }
+        var out: [FlowIssue] = []
+        if !behavior.scopes.contains(scope) { out.append(.wrongScope(node: node.id)) }
+        switch behavior {
+        case .hold:
+            if node.duration("after") == nil { out.append(.missingParam(node: node.id, name: "after")) }
+        case .remember, .remindLater, .escalate:
+            if node.duration("delay") == nil { out.append(.missingParam(node: node.id, name: "delay")) }
+        case .none, .mute:
+            break
+        }
+        return out
     }
 
     /// A walk stops when it enters a state, so only a cycle that never passes through a state can

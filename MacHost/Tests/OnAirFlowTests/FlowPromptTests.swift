@@ -64,4 +64,12 @@ import Testing
         let long = String(repeating: "a", count: 1000)
         #expect(FlowPrompt.cleaned(long)?.count == FlowPrompt.maxRequestLength)
     }
+
+    @Test func promptListsRoundOneKinds() {
+        let text = FlowPrompt.instructions()
+        for needle in ["cond.repeated", "cond.command", "cond.answered", "behavior", "remindLater", "escalateTo"] {
+            #expect(text.contains(needle), "\(needle)")
+        }
+        #expect(text.contains("60 to 86400"))
+    }
 }

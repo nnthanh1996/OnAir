@@ -14,9 +14,10 @@ struct LinkChipView: View {
         Button { model.selectedLink = link.id } label: {
             Text(tint == nil ? "＋ \(text)" : text)
                 .font(.system(.caption, design: .rounded, weight: .semibold))
-                .foregroundStyle(tint == nil ? Color.primary : .white)
+                .foregroundStyle(Color.primary)
                 .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(tint?.opacity(0.9) ?? Color.white.opacity(0.18), in: .capsule)
+                .background(tint?.opacity(0.55) ?? Color.white.opacity(0.12), in: .capsule)
+                .skyGlass(in: .capsule)
                 .overlay(Capsule().strokeBorder(Color.white.opacity(model.selectedLink == link.id ? 1 : 0.4),
                                                 style: StrokeStyle(lineWidth: model.selectedLink == link.id ? 2 : 1,
                                                                    dash: tint == nil ? [4, 3] : [])))

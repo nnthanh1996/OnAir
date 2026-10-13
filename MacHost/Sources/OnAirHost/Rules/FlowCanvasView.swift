@@ -158,6 +158,7 @@ struct NodeCardView: View {
     let space: String
     let onDrag: (CGSize) -> Void
     let onDrop: (CGSize) -> Void
+    @GestureState private var live: CGSize = .zero
 
     var body: some View {
         let kind = model.draft.catalog[node.kind]
@@ -169,28 +170,41 @@ struct NodeCardView: View {
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(kind?.title ?? node.kind)
-                    .font(.system(.callout, design: .rounded, weight: .semibold)).foregroundStyle(.white)
+                    .font(.system(.callout, design: .rounded, weight: .semibold)).foregroundStyle(.primary)
                 let summary = kind.map { Inspector.summary(for: node, kind: $0) } ?? ""
-                Text(summary.isEmpty ? " " : summary).font(.caption2).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                Text(BehaviorText.summary(for: node) ?? (summary.isEmpty ? " " : summary))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 12)
             .frame(width: CanvasGeometry.nodeWidth, height: CanvasGeometry.nodeHeight, alignment: .leading)
-            .background(tint.color.opacity(0.85), in: .rect(cornerRadius: 14))
+            .background(tint.color.opacity(0.35), in: .rect(cornerRadius: 14))
+            .skyGlass(in: .rect(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(selected ? Color.white : (lit ? Color.accentColor : Color.white.opacity(0.35)), lineWidth: selected || lit ? 3 : 1))
-            .overlay(alignment: .topTrailing) {
+                .strokeBorder(selected ? Color.accentColor : (lit ? Color.accentColor : Color.white.opacity(0.35)), lineWidth: selected || lit ? 3 : 1))
+            .shadow(color: .accentColor.opacity(selected ? 0.5 : 0), radius: 8)
+            .overlay(alignment: .topLeading) {
                 if !problems.isEmpty {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.yellow).padding(5)
                         .help(problems.map(\.message).joined(separator: "\n"))
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                if let badge = BehaviorText.badge(for: node) {
+                    Text(badge)
+                        .font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(.primary)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .skyGlass(in: .capsule)
+                        .offset(x: -6, y: -8)
+                        .accessibilityLabel("Behavior: \(badge.capitalized)")
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 4, coordinateSpace: .named(space))
-                    .onChanged {
-                        if model.selection != node.id { model.selection = node.id }
-                        onDrag($0.translation)
-                    }
+                    .updating($live) { value, state, _ in state = value.translation }
+                    .onChanged { _ in if model.selection != node.id { model.selection = node.id } }
                     .onEnded { onDrop($0.translation) })
+            // A cancelled drag never ends, but `live` still resets to zero: that releases the block.
+            .onChange(of: live) { _, translation in onDrag(translation) }
             .onTapGesture { model.selection = node.id }
 
             if let kind {

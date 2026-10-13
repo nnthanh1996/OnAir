@@ -77,7 +77,7 @@ public final class SessionRouter {
         events = Task { [weak self] in
             for await event in stream {
                 switch event {
-                case .posted(let prompt): self?.broadcast(.prompt(prompt))
+                case .posted(let prompt), .realert(let prompt): self?.broadcast(.prompt(prompt))
                 case .closed(let id, let reason): self?.broadcast(.promptClosed(id: id, reason: reason))
                 }
             }
@@ -179,7 +179,8 @@ public final class SessionRouter {
             send(.activity(working: activity.isWorking, app: activity.app), to: session)
         case .choose(let promptId, let optionId):
             do {
-                let option = try hub.answer(promptId: promptId, optionId: optionId)
+                // `RolePolicy` admits `.choose` from watches only, so this is the watch's own answer.
+                let option = try hub.answer(promptId: promptId, optionId: optionId, fromWatch: true)
                 send(.result(ok: true, message: option.label), to: session)
             } catch {
                 send(.error(code: "\(error)", message: "Answer not accepted"), to: session)

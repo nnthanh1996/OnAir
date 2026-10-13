@@ -91,7 +91,10 @@ public final class PushNotifier {
         let stream = hub.events()
         events = Task { [weak self] in
             for await event in stream {
-                if case .posted(let prompt) = event { await self?.notify(prompt) }
+                switch event {
+                case .posted(let prompt), .realert(let prompt): await self?.notify(prompt)
+                case .closed: break
+                }
             }
         }
     }

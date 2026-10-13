@@ -33,6 +33,19 @@ final class Host {
     let flowGenerator: any FlowGenerator = FoundationModelsFlowGenerator()
     @ObservationIgnored private(set) lazy var flowRunner = FlowRunner(
         store: flowStore, states: FlowStateStore(url: Host.flowStateFile))
+    /// The user's own recent answers, for "Answered before" (owner-only file, hashed keys).
+    @ObservationIgnored private lazy var answerMemory = AnswerMemory(url: Host.flowAnswersFile)
+    /// How often an app or sender showed up lately, for "Repeated" (memory only).
+    @ObservationIgnored private lazy var repeatCounter = RepeatCounter()
+    /// The one scheduler for state timers (hold release, remind, escalate, "Time passed").
+    @ObservationIgnored private lazy var flowTimers = FlowTimers(runner: flowRunner)
+    /// Turns the state a flow put an item in into effects (hold, mute, remember, remind, escalate).
+    @ObservationIgnored private lazy var stateBehaviors = StateBehaviors(
+        runner: flowRunner, feed: feed, memory: answerMemory,
+        pending: { [hub] id in hub.pending.contains { FeedEngine.promptItemID($0.id) == id } },
+        realert: { [hub] in hub.realert($0) },
+        prompt: { [hub] id in hub.pending.first { $0.id == id } },
+        answer: { [hub] id, option in _ = try? hub.answer(promptId: id, optionId: option) })
     /// Ranked activity for the phone. Built in `init`; it publishes through the router once
     /// that exists (after the Keychain unlock), and sends nothing before.
     @ObservationIgnored private(set) lazy var feed = FeedEngine(
@@ -90,13 +103,27 @@ final class Host {
         // The feed runs from launch, independent of pairing and the Keychain; it publishes
         // through the router only once that exists.
         feed.flowRunner = flowRunner
+        flowRunner.counter = repeatCounter
+        flowRunner.history = HostFlowHistory(counter: repeatCounter, memory: answerMemory)
+        stateBehaviors.wire(timers: flowTimers)
         let gate = ApprovalFlowGate(runner: flowRunner)
         hub.interceptor = { gate.decide($0) }
+        // Only answers the user gives reach this (never the interceptor's); see StateBehaviors.
+        hub.onWatchAnswer = { [stateBehaviors] prompt, option in stateBehaviors.userAnswered(prompt, option: option) }
+        flowStore.onChange = { [stateBehaviors] in stateBehaviors.flowChanged($0) }
         problems.set(.flows, flowStore.loadProblem)
         feed.start(hub: hub, activity: activity)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.feed.stop() }
+            MainActor.assumeIsolated {
+                self?.stateBehaviors.quit() // held notifications go out as a digest, never lost
+                self?.feed.stop()
+            }
+        }
+        // Timers sleep with the Mac; catch up on whatever fell due meanwhile.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                                          queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flowTimers.tick() }
         }
         Task { [localSocket] in
             do { try await localSocket.start() } catch { problems.set(.localSocket, "Local socket failed: \(error)") }
@@ -172,6 +199,7 @@ final class Host {
     static let learnerFile = URL.applicationSupportDirectory.appending(path: "OnAir/feedback.json")
     static let flowsFile = URL.applicationSupportDirectory.appending(path: "OnAir/flows.json")
     static let flowStateFile = URL.applicationSupportDirectory.appending(path: "OnAir/flow-state.json")
+    static let flowAnswersFile = URL.applicationSupportDirectory.appending(path: "OnAir/flow-answers.json")
 
     func revoke(_ device: Device) {
         do {

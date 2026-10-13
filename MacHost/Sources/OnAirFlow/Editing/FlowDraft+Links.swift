@@ -90,7 +90,7 @@ extension FlowDraft {
         }
         flow.edges = kept
         if let rule = link.rule { flow.nodes.removeAll { $0.id == rule.id } }
-        if link.port == "timeout" { setParam(link.from, "after", nil) }
+        if link.port == "timeout", !flow.edges.contains(where: { $0.from == link.from && $0.port == "timeout" }) { setParam(link.from, "after", nil) }
         return min(index, kept.count)
     }
 }

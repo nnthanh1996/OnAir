@@ -235,8 +235,7 @@ struct FlowEditorModelTests {
 
     @Test func dryRunOnABrokenRuleHighlightsNothing() throws {
         let (m, _, url) = make(); defer { removeFlowTestDir(url) }
-        let app = try #require(m.addNode("cond.app")) // unconnected and missing "app"
-        _ = app
+        _ = try #require(m.addNode("cond.app")) // unconnected and missing "app"
         m.runDryRun()
         #expect(m.dryRun?.problem == "Fix the highlighted blocks first")
         #expect(m.highlight.isEmpty)
@@ -334,5 +333,40 @@ struct FlowEditorModelTests {
         let (m, _, url) = make(FlowBuilder.quietApprovals()); defer { removeFlowTestDir(url) }
         let cond = try #require(m.flow.nodes.first { $0.kind == "cond.risk" })
         #expect(m.links.cards.contains { $0.id == cond.id }) // branching shape stays a card
+    }
+
+    @Test func setBehaviorSeedsAndClearsParams() throws {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification"), s = b.add(KindID.state, ["name": .string("S")])
+        b.link(t, to: s)
+        let (m, _, url) = make(b.flow(scope: .feed)); defer { removeFlowTestDir(url) }
+        m.setBehavior(s, .hold)
+        #expect(m.flow.node(s)?.choice("behavior") == "hold")
+        #expect(m.flow.node(s)?.duration("after") == 900)
+        m.setBehavior(s, .none)
+        #expect(m.flow.node(s)?.choice("behavior") == nil)
+        #expect(m.flow.node(s)?.duration("delay") == nil)
+        #expect(m.flow.node(s)?.duration("after") == 900) // the timer is the link's, kept
+    }
+
+    @Test func setBehaviorSeedsAReminderAtOneMinute() throws {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval"), s = b.add(KindID.state, ["name": .string("S")])
+        b.link(t, to: s)
+        let (m, _, url) = make(b.flow(scope: .approval)); defer { removeFlowTestDir(url) }
+        m.setBehavior(s, .remindLater)
+        #expect(m.flow.node(s)?.duration("delay") == 60)
+        m.setBehavior(s, .escalate)
+        #expect(m.flow.node(s)?.duration("delay") == 60)
+    }
+
+    @Test func setBehaviorIgnoresOutOfScopeChoice() throws {
+        var b = FlowBuilder()
+        let t = b.add("trigger.approval"), s = b.add(KindID.state, ["name": .string("S")])
+        b.link(t, to: s)
+        let (m, _, url) = make(b.flow(scope: .approval)); defer { removeFlowTestDir(url) }
+        m.setBehavior(s, .hold)
+        #expect(m.flow.node(s)?.choice("behavior") == nil)
+        #expect(m.flow.node(s)?.duration("after") == nil)
     }
 }

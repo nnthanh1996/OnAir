@@ -19,10 +19,13 @@ public struct ParamSpec: Sendable, Equatable {
     public var required: Bool
     /// For `.int`.
     public var range: ClosedRange<Int>?
+    /// For `.duration`: the allowed seconds. Without one any positive finite value is allowed.
+    public var durationRange: ClosedRange<TimeInterval>?
 
     public init(_ name: String, _ type: ParamType, choices: [String] = [], required: Bool = true,
-                range: ClosedRange<Int>? = nil) {
-        self.name = name; self.type = type; self.choices = choices; self.required = required; self.range = range
+                range: ClosedRange<Int>? = nil, seconds: ClosedRange<TimeInterval>? = nil) {
+        self.name = name; self.type = type; self.choices = choices; self.required = required
+        self.range = range; self.durationRange = seconds
     }
 
     public func accepts(_ value: Param) -> Bool {
@@ -32,7 +35,7 @@ public struct ParamSpec: Sendable, Equatable {
         case (.bool, .bool): true
         case (.choice, .choice(let c)): choices.contains(c)
         case (.list, .list(let l)): !l.isEmpty
-        case (.duration, .duration(let d)): d > 0
+        case (.duration, .duration(let d)): d.isFinite && d > 0 && (durationRange?.contains(d) ?? true)
         default: false
         }
     }

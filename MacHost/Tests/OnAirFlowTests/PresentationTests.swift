@@ -60,8 +60,8 @@ struct PresentationTests {
         #expect(words.first?.control == .tags)
 
         let state = Inspector.fields(for: try #require(catalog[KindID.state]))
-        #expect(state.map(\.control) == [.text, .duration])
-        #expect(state.map(\.required) == [true, false])
+        #expect(state.map(\.control) == [.text, .duration, .picker(Catalog.behaviors), .duration, .picker(["watch", "iphone"])])
+        #expect(state.map(\.required) == [true, false, false, false, false])
 
         #expect(Inspector.fields(for: try #require(catalog["action.pin"])).isEmpty)
     }
@@ -131,7 +131,7 @@ struct PresentationTests {
             (.unknownKind(node: n, kind: "x.y"), "This block isn't supported", n),
             (.wrongScope(node: n), "This block can't be used in this kind of rule", n),
             (.unknownPort(node: n, port: "maybe"), "This block has no “maybe” output", n),
-            (.duplicatePort(node: n, port: "yes"), "“yes” leads to more than one block", n),
+            (.duplicatePort(node: n, port: "yes"), "“yes” leads to the same block twice", n),
             (.edgeIntoAny(node: n), "Nothing can lead into Any state", n),
             (.danglingEdge(from: n, to: m), "A connection points at a missing block", nil),
         ]

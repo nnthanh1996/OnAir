@@ -184,6 +184,21 @@ struct PushNotifierTests {
         #expect(await eventually { !self.apns.requests.isEmpty })
     }
 
+    /// A reminder (remind later, escalate) wakes an offline watch again.
+    @Test func realertTriggersAnotherPush() async throws {
+        _ = try pairedDevice(token: 6)
+        let notifier = notifier()
+        notifier.start()
+        defer { notifier.stop() }
+        let prompt = makePrompt()
+        let waiter = Task { await hub.post(prompt) }
+        #expect(await eventually { self.apns.requests.count == 1 })
+        hub.realert(prompt.id)
+        #expect(await eventually { self.apns.requests.count == 2 })
+        hub.cancel(prompt.id)
+        _ = await waiter.value
+    }
+
     @Test func connectedTracksAuthenticatedSessionsAndTheirLink() async throws {
         let key = try pairedDevice(token: 8)
         #expect(router.connected.isEmpty)

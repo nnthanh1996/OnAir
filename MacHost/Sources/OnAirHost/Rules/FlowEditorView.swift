@@ -28,9 +28,14 @@ struct FlowEditorView: View {
             HStack(alignment: .top, spacing: 10) {
                 palette.frame(width: 190)
                 FlowCanvasView(model: model).skyGlass(in: .rect(cornerRadius: 22))
-                // Only cards have an inspector: a rule on a link is edited in the link's picker.
-                if model.links.cards.contains(where: { $0.id == model.selection }) {
-                    InspectorView(model: model).frame(width: 250).transition(.move(edge: .trailing).combined(with: .opacity))
+                // Cards and states have an inspector: a rule on a link is edited in the link's picker.
+                if let id = model.selection,
+                   model.links.cards.contains(where: { $0.id == id }) || model.flow.node(id)?.kind == KindID.state {
+                    Group {
+                        if model.flow.node(id)?.kind == KindID.state { StateInspectorView(model: model, id: id) }
+                        else { InspectorView(model: model) }
+                    }
+                    .frame(width: 250).transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .animation(.smooth(duration: 0.2), value: model.selection)
