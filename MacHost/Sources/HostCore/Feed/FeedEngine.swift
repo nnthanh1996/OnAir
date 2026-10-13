@@ -50,6 +50,8 @@ public final class FeedEngine {
     @ObservationIgnored private let ranker: Ranker
     /// Feed flows the user enabled. Nil (or no matching flow) leaves ranking untouched.
     @ObservationIgnored public var flowRunner: FlowRunner?
+    /// Notifications a hold state keeps off the feed until it releases them as one digest.
+    @ObservationIgnored public let held = HeldItems()
 
     /// The ranked store behind `items` (same order, same ids).
     @ObservationIgnored private var ranked: [RankedItem] = []
@@ -215,6 +217,8 @@ public final class FeedEngine {
                                         title: prompt.title, body: prompt.body ?? "", date: now(), grouped: 1)])
         case .closed(let promptID, _):
             remove(id: Self.promptItemID(promptID))
+        case .realert:
+            break // the prompt is already on the feed
         }
     }
 
@@ -244,7 +248,7 @@ public final class FeedEngine {
             body: request.body ?? "", date: now(), grouped: 1, needsAttention: request.level == .attention)])
     }
 
-    static func promptItemID(_ id: UUID) -> String { "prompt:\(id.uuidString)" }
+    public static func promptItemID(_ id: UUID) -> String { "prompt:\(id.uuidString)" }
 
     static func source(forPrompt source: String) -> ActivitySource {
         if source == "cli" { return .terminal }
@@ -266,7 +270,8 @@ public final class FeedEngine {
         for id in events.lazy.filter({ $0.source == .macApp }).compactMap(\.bundleID) where !seenBundleIDs.contains(id) {
             seenBundleIDs.insert(id)
         }
-        var seen = Set(ranked.map(\.event.id))
+        // Held items are on neither list but are known: a re-delivered one must not slip past its hold.
+        var seen = Set(ranked.map(\.event.id)).union(events.map(\.id).filter(held.contains))
         var fresh: [ActivityEvent] = []
         for e in events where settings.isEnabled(e) && !seen.contains(e.id) {
             seen.insert(e.id)
@@ -338,6 +343,18 @@ public final class FeedEngine {
             guard item.event.kind != .approval,
                   let decision = flowRunner.decide(FeedFlowStage.flowEvent(for: item), itemID: item.event.id)
             else { open.append(item); continue }
+            switch decision.behavior {
+            case .mute:
+                flowRunner.states.clear(item.event.id) // the state drops it: it never enters the feed
+                continue
+            case .hold:
+                if let node = decision.outcome.newState {
+                    held.hold(item, itemID: item.event.id, flow: decision.flow.id, node: node)
+                }
+                continue
+            default:
+                break
+            }
             if let adjusted = FeedFlowStage.apply(decision.outcome.actions, to: item, flowName: decision.flow.name) {
                 decided.append(adjusted)
             } else {
@@ -345,6 +362,21 @@ public final class FeedEngine {
             }
         }
         return (decided, open)
+    }
+
+    /// Puts a digest (or any released item) on the feed, bypassing the flows that produced it.
+    func addDigest(_ item: RankedItem) {
+        ranked = Array(Self.ordered(Self.capUrgent(ranked + [item])).prefix(Self.memoryLimit))
+        changed()
+    }
+
+    /// Releases what `flow` holds (`nil`: everything held) now, as one digest. Their states are cleared.
+    func releaseHeld(flow: UUID?) {
+        let items = flow.map(held.releaseAll(flow:)) ?? held.releaseEverything()
+        guard !items.isEmpty else { return }
+        for item in items { flowRunner?.states.clear(item.event.id) }
+        addDigest(FeedFlowStage.digest(of: items, date: now()))
+        Self.log.debug("released \(items.count, privacy: .public) held items")
     }
 
     /// The one global URGENT cap: whatever the rules, the model and the learner decided, at most

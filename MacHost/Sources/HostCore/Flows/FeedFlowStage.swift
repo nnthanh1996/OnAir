@@ -33,4 +33,16 @@ enum FeedFlowStage {
         }
         return item
     }
+
+    /// One item standing for many held ones: counts and app names only, never titles or bodies.
+    static func digest(of items: [RankedItem], date: Date) -> RankedItem {
+        let counts = Dictionary(grouping: items) { $0.event.appName ?? "Other" }.mapValues(\.count)
+        let body = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+        let title = items.count == 1 ? "1 notification" : "\(items.count) notifications"
+        let event = ActivityEvent(id: "digest:\(UUID().uuidString)", source: .macApp, kind: .notification,
+                                  bundleID: nil, appName: nil, sender: nil, title: title, body: body,
+                                  date: date, grouped: items.count)
+        return RankedItem(event: event, score: 30, bucket: .normal, summary: body, ruleHit: false, why: "Held by rule")
+    }
 }

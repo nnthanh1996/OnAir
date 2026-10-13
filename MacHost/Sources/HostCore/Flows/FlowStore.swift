@@ -23,6 +23,9 @@ public final class FlowStore {
     /// Why the file could not be read, for the menu bar problem list.
     public private(set) var loadProblem: String?
 
+    /// Called for every flow whose stored value changed: edited, disabled, re-prioritised or removed.
+    @ObservationIgnored public var onChange: ((UUID) -> Void)?
+
     @ObservationIgnored private let url: URL
     @ObservationIgnored private let catalog: Catalog
     @ObservationIgnored private var saveBlocked = false
@@ -92,7 +95,10 @@ public final class FlowStore {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(FileShape(schemaVersion: Self.supportedVersion, flows: next))
         try PrivateFile.write(data, to: url)
+        let old = flows
         flows = next
+        let new = Dictionary(next.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for flow in old where new[flow.id] != flow { onChange?(flow.id) }
     }
 
     private func load() {

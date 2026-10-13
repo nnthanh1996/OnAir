@@ -26,12 +26,18 @@ public final class PromptHub {
     public enum Event: Equatable, Sendable {
         case posted(Prompt)
         case closed(UUID, CloseReason)
+        /// A still-pending prompt shown again (remind later, escalate).
+        case realert(Prompt)
     }
 
     /// Lets the user's approval flows answer a prompt before anyone is asked. Returns the option
     /// to answer with, or nil to post the prompt as usual. An option that is not one of the
     /// prompt's own is ignored.
     @ObservationIgnored public var interceptor: (@MainActor (Prompt) -> Option?)?
+
+    /// Called with the user's own answer (watch, menu bar, Siri), before the prompt closes. Never
+    /// called for an answer an interceptor (a rule) gave, so auto-answers are never remembered.
+    @ObservationIgnored public var onUserAnswer: (@MainActor (Prompt, Option) -> Void)?
 
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Outcome, Never>] = [:]
     @ObservationIgnored private var subscribers: [UUID: AsyncStream<Event>.Continuation] = [:]
@@ -69,6 +75,12 @@ public final class PromptHub {
         }
     }
 
+    /// Re-delivers a pending prompt to the devices. Unknown or expired prompts are ignored.
+    public func realert(_ id: UUID) {
+        guard let prompt = pending.first(where: { $0.id == id }), Date.now < prompt.expiresAt else { return }
+        emit(.realert(prompt))
+    }
+
     /// Withdraws a prompt, e.g. because the requester disconnected.
     public func cancel(_ id: UUID) {
         resolve(id, .cancelled)
@@ -87,6 +99,7 @@ public final class PromptHub {
             throw .expired
         }
         guard let option = prompt.options.first(where: { $0.id == optionId }) else { throw .invalidOption }
+        onUserAnswer?(prompt, option)
         resolve(promptId, .answered(option))
         return option
     }

@@ -77,7 +77,7 @@ public final class SessionRouter {
         events = Task { [weak self] in
             for await event in stream {
                 switch event {
-                case .posted(let prompt): self?.broadcast(.prompt(prompt))
+                case .posted(let prompt), .realert(let prompt): self?.broadcast(.prompt(prompt))
                 case .closed(let id, let reason): self?.broadcast(.promptClosed(id: id, reason: reason))
                 }
             }

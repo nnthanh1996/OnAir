@@ -9,8 +9,8 @@ import OnAirKit
 /// hold-to-confirm for them.
 @MainActor
 public struct ApprovalFlowGate {
-    private static let allowIDs = ["allow-once", "approve"]
-    private static let denyIDs = ["deny"]
+    static let allowIDs = ["allow-once", "approve"]
+    static let denyIDs = ["deny"]
 
     let runner: FlowRunner
 
@@ -23,7 +23,7 @@ public struct ApprovalFlowGate {
         let event = FlowEvent(
             scope: .approval, source: FeedEngine.source(forPrompt: prompt.source).rawValue,
             app: prompt.app?.name, risk: prompt.risk.rawValue,
-            text: prompt.title + "\n" + (prompt.body ?? ""))
+            text: prompt.title + "\n" + (prompt.body ?? ""), command: Self.command(of: prompt))
         let itemID = FeedEngine.promptItemID(prompt.id)
         guard let decision = runner.decide(event, itemID: itemID) else { return nil }
         for action in decision.outcome.actions {
@@ -39,6 +39,19 @@ public struct ApprovalFlowGate {
                 continue
             }
         }
+        return nil
+    }
+
+    /// The approval's body, else its title. Used by the command condition and the answer memory.
+    static func command(of prompt: Prompt) -> String {
+        let body = prompt.body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return body.isEmpty ? prompt.title : body
+    }
+
+    /// "allow" / "deny" for the standard once-options, nil for anything else ("Always allow" included).
+    static func answerKind(of option: Option) -> String? {
+        if allowIDs.contains(option.id) { return "allow" }
+        if denyIDs.contains(option.id) { return "deny" }
         return nil
     }
 
