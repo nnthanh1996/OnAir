@@ -179,7 +179,8 @@ public final class SessionRouter {
             send(.activity(working: activity.isWorking, app: activity.app), to: session)
         case .choose(let promptId, let optionId):
             do {
-                let option = try hub.answer(promptId: promptId, optionId: optionId)
+                // `RolePolicy` admits `.choose` from watches only, so this is the watch's own answer.
+                let option = try hub.answer(promptId: promptId, optionId: optionId, fromWatch: true)
                 send(.result(ok: true, message: option.label), to: session)
             } catch {
                 send(.error(code: "\(error)", message: "Answer not accepted"), to: session)

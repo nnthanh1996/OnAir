@@ -107,7 +107,7 @@ final class Host {
         let gate = ApprovalFlowGate(runner: flowRunner)
         hub.interceptor = { gate.decide($0) }
         // Only answers the user gives reach this (never the interceptor's); see StateBehaviors.
-        hub.onUserAnswer = { [stateBehaviors] prompt, option in stateBehaviors.userAnswered(prompt, option: option) }
+        hub.onWatchAnswer = { [stateBehaviors] prompt, option in stateBehaviors.userAnswered(prompt, option: option) }
         flowStore.onChange = { [stateBehaviors] in stateBehaviors.flowChanged($0) }
         problems.set(.flows, flowStore.loadProblem)
         feed.start(hub: hub, activity: activity)

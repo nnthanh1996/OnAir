@@ -45,7 +45,8 @@ public final class StateBehaviors {
     }
 
     /// A state's `after` passed. For a hold: one digest for the whole group, then the timeout
-    /// link's actions on that digest.
+    /// link's actions on that digest. The first member's timer releases the whole group; the
+    /// others then find nothing held and do nothing.
     private func advanced(_ itemID: String, _ decision: FlowRunner.Decision?) {
         guard let group = feed.held.group(of: itemID) else { return }
         let ids = feed.held.itemIDs(in: group)
@@ -53,7 +54,7 @@ public final class StateBehaviors {
         // The digest stands for these items now; none of them rests in the flow any more.
         for id in ids { runner.states.clear(id) }
         guard !items.isEmpty else { return }
-        var digest = FeedFlowStage.digest(of: items, date: Date())
+        var digest = feed.digest(of: items)
         if let decision {
             // A mute on the timeout link drops the digest, as it would any feed item.
             guard let adjusted = FeedFlowStage.apply(decision.outcome.actions, to: digest, flowName: decision.flow.name)
@@ -76,9 +77,9 @@ public final class StateBehaviors {
         realert(id)
     }
 
-    /// The user answered a prompt themselves (`PromptHub.onUserAnswer`). Recorded only if the
+    /// The user answered a prompt on the watch (`PromptHub.onWatchAnswer`). Recorded only if the
     /// prompt rests in a Remember state, is not high risk, and the answer is a plain allow or deny.
-    /// Rule answers (Auto-allow / Auto-deny) never come through here.
+    /// Mac panel, Approvals, Siri and rule answers (Auto-allow / Auto-deny) never come through here.
     public func userAnswered(_ prompt: Prompt, option: Option) {
         guard prompt.risk != .high, let answer = ApprovalFlowGate.answerKind(of: option),
               let entry = runner.states.entry(for: FeedEngine.promptItemID(prompt.id)),

@@ -370,12 +370,17 @@ public final class FeedEngine {
         changed()
     }
 
+    /// One digest standing for `items`, dated by the engine's clock.
+    func digest(of items: [RankedItem]) -> RankedItem {
+        FeedFlowStage.digest(of: items, date: now())
+    }
+
     /// Releases what `flow` holds (`nil`: everything held) now, as one digest. Their states are cleared.
     func releaseHeld(flow: UUID?) {
         let items = flow.map(held.releaseAll(flow:)) ?? held.releaseEverything()
         guard !items.isEmpty else { return }
         for item in items { flowRunner?.states.clear(item.event.id) }
-        addDigest(FeedFlowStage.digest(of: items, date: now()))
+        addDigest(digest(of: items))
         Self.log.debug("released \(items.count, privacy: .public) held items")
     }
 

@@ -49,6 +49,10 @@ public struct Prompt: Codable, Sendable, Hashable, Identifiable {
     public let expiresAt: Date
     /// The app that asked, when the Mac could tell.
     public let app: SourceApp?
+    /// How many times the Mac has re-alerted this prompt (remind later, escalate); nil for the
+    /// original. A watch that already shows the prompt alerts again when this goes up. Optional,
+    /// so frames from older Macs and to older watches still decode.
+    public var repeatNo: Int?
 
     public init(
         id: UUID = UUID(), source: String, title: String, body: String? = nil,

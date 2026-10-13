@@ -46,29 +46,59 @@ struct StateBehaviorTests {
         hub.realert(UUID()) // unknown: ignored
         hub.realert(prompt.id)
         await task.value
-        #expect(seen.value == [.posted(prompt), .realert(prompt)])
+        var repeated = prompt
+        repeated.repeatNo = 1
+        #expect(seen.value == [.posted(prompt), .realert(repeated)])
         hub.cancel(prompt.id)
         #expect(await waiter.value == .cancelled)
         hub.realert(prompt.id) // closed: ignored (nothing left to observe it, but must not crash)
     }
 
-    @Test func onUserAnswerFiresForUserNotInterceptor() async throws {
+    @Test func onWatchAnswerFiresOnlyForWatchAnswers() async throws {
         let hub = PromptHub()
         let answered = Box<[String]>([])
-        hub.onUserAnswer = { _, option in answered.value.append(option.id) }
-        let prompt = Prompt.testPrompt(expiresIn: 600)
-        let waiter = Task { await hub.post(prompt) }
+        hub.onWatchAnswer = { _, option in answered.value.append(option.id) }
+        let fromMac = Prompt.testPrompt(expiresIn: 600)
+        let macWaiter = Task { await hub.post(fromMac) }
+        let fromWatch = Prompt.testPrompt(expiresIn: 600)
+        let watchWaiter = Task { await hub.post(fromWatch) }
         try await Task.sleep(for: .milliseconds(50))
-        _ = try hub.answer(promptId: prompt.id, optionId: prompt.options[0].id)
-        _ = await waiter.value
-        #expect(answered.value == [prompt.options[0].id])
+        _ = try hub.answer(promptId: fromMac.id, optionId: "deny") // Mac panel, Approvals, Siri
+        _ = try hub.answer(promptId: fromWatch.id, optionId: "allow-once", fromWatch: true)
+        _ = await macWaiter.value; _ = await watchWaiter.value
+        #expect(answered.value == ["allow-once"])
 
         let auto = PromptHub()
         let autoAnswered = Box(0)
-        auto.onUserAnswer = { _, _ in autoAnswered.value += 1 }
+        auto.onWatchAnswer = { _, _ in autoAnswered.value += 1 }
         auto.interceptor = { $0.options.first }
         _ = await auto.post(Prompt.testPrompt(expiresIn: 600))
         #expect(autoAnswered.value == 0) // auto-answers are never "the user's answer"
+    }
+
+    @Test func realertBumpsRepeatNoButSyncDoesNot() async throws {
+        let h = await Harness.paired(watch: true, phone: false)
+        let prompt = Prompt.testPrompt(expiresIn: 600)
+        h.hub.postDetached(prompt)
+        #expect(await eventually { h.hub.pending.count == 1 })
+        h.hub.realert(prompt.id)
+        h.hub.realert(prompt.id)
+        let repeats: () -> [Int?] = { h.watch.received.compactMap { if case .prompt(let p) = $0 { p.repeatNo } else { nil } } }
+        #expect(await eventually { repeats() == [nil, 1, 2] })
+        h.watch.send(.sync) // a resend carries the current count, it does not add one
+        #expect(await eventually { repeats() == [nil, 1, 2, 2] })
+        #expect(h.hub.pending.first?.repeatNo == 2)
+        h.hub.cancel(prompt.id)
+    }
+
+    @Test func promptRepeatNoIsOptionalOnTheWire() throws {
+        let legacy = #"{"id":"6A2F41D2-8D3B-4C5E-9F27-1D0B5A3C7E11","source":"cli","title":"Run","options":[],"risk":"low","expiresAt":0}"#
+        let old = try JSONDecoder().decode(Prompt.self, from: Data(legacy.utf8))
+        #expect(old.repeatNo == nil)
+        var prompt = Prompt.testPrompt(expiresIn: 600)
+        #expect(!String(decoding: try JSONEncoder().encode(prompt), as: UTF8.self).contains("repeatNo"))
+        prompt.repeatNo = 3
+        #expect(try JSONDecoder().decode(Prompt.self, from: JSONEncoder().encode(prompt)) == prompt)
     }
 
     // --- approval gate ---
@@ -135,13 +165,13 @@ struct StateBehaviorTests {
         defer { fx.cleanup() }
         let hub = PromptHub()
         hub.interceptor = { [gate = fx.gate] in gate.decide($0) }
-        hub.onUserAnswer = { [behaviors = fx.behaviors] in behaviors.userAnswered($0, option: $1) }
+        hub.onWatchAnswer = { [behaviors = fx.behaviors] in behaviors.userAnswered($0, option: $1) }
 
         let first = Prompt.testPrompt(title: "Run", body: "ls", risk: .low)
         let waiter = Task { await hub.post(first) }
         try await Task.sleep(for: .milliseconds(50))
         #expect(hub.pending.map(\.id) == [first.id]) // asked on the watch
-        _ = try hub.answer(promptId: first.id, optionId: "allow-once")
+        _ = try hub.answer(promptId: first.id, optionId: "allow-once", fromWatch: true)
         _ = await waiter.value
         #expect(fx.memory.answer(app: nil, command: "ls", within: 100) == "allow")
 
@@ -151,6 +181,45 @@ struct StateBehaviorTests {
         // Still only the user's answer from 500 s ago: the auto-answer recorded nothing.
         #expect(fx.memory.answer(app: nil, command: "ls", within: 100) == nil)
         #expect(fx.memory.answer(app: nil, command: "ls", within: 600) == "allow")
+    }
+
+    /// Only an answer chosen on the watch is remembered; the same answer from the Mac panel,
+    /// the Approvals window or Siri is not.
+    @Test func onlyWatchChoicesAreRemembered() async throws {
+        let fx = try Fixture(behavior: "remember", params: ["delay": .duration(600)], scope: .approval)
+        defer { fx.cleanup() }
+        let h = await Harness.paired(watch: true, phone: false)
+        h.hub.interceptor = { [gate = fx.gate] in gate.decide($0) }
+        h.hub.onWatchAnswer = { [behaviors = fx.behaviors] in behaviors.userAnswered($0, option: $1) }
+        h.router.voiceDesk = VoiceDesk(
+            hub: h.hub, activity: AgentActivity(), feedItems: { [] }, mark: { _, _ in },
+            propose: { _, _ in Plan(summary: "Answer", steps: [ActionStep(action: .answerPrompt, argument: "allow")], risk: .low) },
+            execute: { _ in (true, "Done") }, shortcuts: { [] })
+
+        // Mac menu panel / Approvals window: a plain hub answer.
+        let mac = Prompt.testPrompt(title: "Run", body: "mac", risk: .low)
+        h.hub.postDetached(mac)
+        #expect(await eventually { h.hub.pending.contains { $0.id == mac.id } })
+        _ = try h.hub.answer(promptId: mac.id, optionId: "allow-once")
+        #expect(fx.memory.answer(app: nil, command: "mac", within: 600) == nil)
+
+        // Siri on the Mac: ask, then confirm.
+        let siri = Prompt.testPrompt(title: "Run", body: "siri", risk: .low)
+        h.hub.postDetached(siri)
+        #expect(await eventually { h.hub.pending.contains { $0.id == siri.id } })
+        let desk = try #require(h.router.voiceDesk)
+        let askId = UUID()
+        #expect(await desk.ask("allow it", id: askId, from: .local).next == .confirm)
+        _ = await desk.confirm(askId: askId, approve: true, from: .local)
+        #expect(h.hub.pending.isEmpty) // Siri did answer it
+        #expect(fx.memory.answer(app: nil, command: "siri", within: 600) == nil)
+
+        // The watch.
+        let watch = Prompt.testPrompt(title: "Run", body: "watch", risk: .low)
+        h.hub.postDetached(watch)
+        #expect(await eventually { h.hub.pending.contains { $0.id == watch.id } })
+        h.watch.send(.choose(promptId: watch.id, optionId: "allow-once"))
+        #expect(await eventually { fx.memory.answer(app: nil, command: "watch", within: 600) == "allow" })
     }
 
     @Test func remindAndEscalateRealertWithFallbackForIphone() throws {
@@ -207,6 +276,7 @@ struct StateBehaviorTests {
         fx.clock.advance(901); fx.timers.tick()
         #expect(fx.feed.testRankedIDs.count == 1) // ONE digest
         #expect(fx.feed.testRankedTitles == ["2 notifications"])
+        #expect(fx.feed.items.first?.date == fx.clock.now) // the engine's clock, not the wall clock
         #expect(fx.runner.states.entry(for: "n1") == nil && fx.runner.states.entry(for: "n2") == nil)
         #expect(!fx.feed.held.contains("n1"))
     }

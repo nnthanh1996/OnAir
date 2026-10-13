@@ -136,6 +136,10 @@ final class WatchModel {
         case .prompt(let prompt):
             guard prompt.expiresAt > .now else { return }
             if let app = prompt.app { lastApp = app }
+            // A reminder from the Mac (remind later, escalate) raises `repeatNo`: alert again even
+            // though this prompt is already shown. A plain resend on sync keeps it the same.
+            let known = prompts.first(where: { $0.id == prompt.id })
+            let realerted = (prompt.repeatNo ?? 0) > (known?.repeatNo ?? 0)
             if let index = prompts.firstIndex(where: { $0.id == prompt.id }) {
                 prompts[index] = prompt
             } else if prompt.id == frontPrompt {
@@ -144,7 +148,7 @@ final class WatchModel {
             } else {
                 prompts.append(prompt)
             }
-            if notified.insert(prompt.id).inserted {
+            if notified.insert(prompt.id).inserted || realerted {
                 WKInterfaceDevice.current().play(.notification)
             }
         case .promptClosed(let id, _):
