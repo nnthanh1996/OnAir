@@ -9,6 +9,9 @@ import Testing
             #expect(text.contains(kind.id), "missing \(kind.id)")
         }
         #expect(text.contains("- cond.time: Time window. Settings: from (whole number 0-23, optional), to (whole number 0-23, optional), days (some of mon, tue, wed, thu, fri, sat, sun separated by commas, optional). Outputs: yes, no."))
+        #expect(text.contains("- cond.mac: Mac is. Settings: state (one of active, idle, locked), minutes (whole number 1-120, optional). Outputs: yes, no."))
+        #expect(text.contains("- cond.watch: Watch is. Settings: state (one of connected, away). Outputs: yes, no."))
+        #expect(text.contains("Mac is checks whether the Mac is locked"))
         #expect(text.contains("Time window checks the time the event happened"))
         #expect(text.contains("atMost (one of low, medium, high)"))
     }

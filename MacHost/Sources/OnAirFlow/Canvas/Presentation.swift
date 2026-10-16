@@ -64,6 +64,10 @@ public enum LinkCaption {
             return "Answered before · \(Inspector.format(.duration(w)))"
         case KindID.time:
             return TimeWindow(rule).map { "Time window · \($0.caption)" }
+        case KindID.mac:
+            return MacCondition(rule)?.caption
+        case KindID.watch:
+            return WatchCondition(rule)?.caption
         default: return nil
         }
     }

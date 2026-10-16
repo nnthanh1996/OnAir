@@ -200,4 +200,34 @@ struct PresentationTests {
         #expect(LinkCaption.text(for: d.links.links.first { $0.id == ta }!, in: d.flow, catalog: .v1)
                 == "IF Time window · Every day · 22:00–07:00")
     }
+
+    @Test func macAndWatchCaptionsReadInWords() throws {
+        func summary(_ kind: String, _ p: [String: Param]) -> String {
+            Inspector.summary(for: Node(kind: kind, params: p), kind: Catalog.v1[kind]!)
+        }
+        #expect(summary("cond.mac", ["state": .choice("locked")]) == "Mac locked")
+        #expect(summary("cond.mac", ["state": .choice("locked"), "minutes": .int(9)]) == "Mac locked")
+        #expect(summary("cond.mac", ["state": .choice("idle")]) == "Mac idle 5 min")
+        #expect(summary("cond.mac", ["state": .choice("idle"), "minutes": .int(15)]) == "Mac idle 15 min")
+        #expect(summary("cond.mac", ["state": .choice("active")]) == "Mac active in last 5 min")
+        #expect(summary("cond.watch", ["state": .choice("connected")]) == "Watch connected")
+        #expect(summary("cond.watch", ["state": .choice("away")]) == "Watch away")
+    }
+
+    @Test func macAndWatchLinkChipsReadIfCaption() {
+        var d = FlowDraft.blank(scope: .approval, name: "x")
+        let t = d.flow.nodes[0].id
+        let a = d.addNode(KindID.state, at: CanvasPoint(x: 240, y: 40))!
+        d.addLink(from: t, to: a)
+        let id = Link(from: t, port: "next", to: a, rule: nil).id
+        func caption() -> String { LinkCaption.text(for: d.links.links.first { $0.id == id }!, in: d.flow, catalog: .v1) }
+        let rule = d.setRule(id, kind: "cond.mac")!
+        d.setParam(rule, "state", .choice("idle"))
+        #expect(caption() == "IF Mac idle 5 min")
+        d.setParam(rule, "minutes", .int(10))
+        #expect(caption() == "IF Mac idle 10 min")
+        let watch = d.setRule(id, kind: "cond.watch")!
+        d.setParam(watch, "state", .choice("away"))
+        #expect(caption() == "IF Watch away")
+    }
 }

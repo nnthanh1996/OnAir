@@ -59,6 +59,8 @@ public enum Inspector {
     /// "From: 22 · To: 7": the block's settings on one line. Empty when it has none.
     public static func summary(for node: Node, kind: NodeKind) -> String {
         if kind.id == KindID.time, let window = TimeWindow(node) { return window.caption }
+        if kind.id == KindID.mac, let mac = MacCondition(node) { return mac.caption }
+        if kind.id == KindID.watch, let watch = WatchCondition(node) { return watch.caption }
         return kind.params.compactMap { spec in
             node.params[spec.name].map { "\(label(spec.name)): \(format($0))" }
         }.joined(separator: " · ")
