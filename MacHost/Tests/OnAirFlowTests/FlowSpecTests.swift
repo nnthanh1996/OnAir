@@ -228,6 +228,28 @@ import Testing
             try badAnswer.build()
         }
     }
+
+    @Test func macAndWatchBlocksBuildFromAuthoredSettings() throws {
+        let s = spec(scope: .approval,
+                     blocks: [block("m", "cond.mac", ["state": "idle", "minutes": "10"]),
+                              block("w", "cond.watch", ["state": "Away"])],
+                     links: [link("start", "m"), link("m", "yes", "w")])
+        let flow = try s.build()
+        #expect(flow.nodes.first { $0.kind == "cond.mac" }?.params == ["state": .choice("idle"), "minutes": .int(10)])
+        #expect(flow.nodes.first { $0.kind == "cond.watch" }?.params == ["state": .choice("away")])
+    }
+
+    @Test func badMacAndWatchSettingsAreRejected() {
+        #expect(throws: AuthoringFailure.badSetting(block: "a", name: "state", expected: "one of active, idle, locked")) {
+            try spec(blocks: [block("a", "cond.mac", ["state": "asleep"])], links: []).build()
+        }
+        #expect(throws: AuthoringFailure.badSetting(block: "a", name: "minutes", expected: "a whole number from 1 to 120")) {
+            try spec(blocks: [block("a", "cond.mac", ["state": "idle", "minutes": "500"])], links: []).build()
+        }
+        #expect(throws: AuthoringFailure.badSetting(block: "a", name: "state", expected: "one of connected, away")) {
+            try spec(blocks: [block("a", "cond.watch", ["state": "idle"])], links: []).build()
+        }
+    }
 }
 
 private extension Result {

@@ -21,6 +21,8 @@ struct DryRunPanel: View {
                         }
                     }
                     if model.hasTimeWindow { pretendRow }
+                    if model.hasMacCondition { pretendMacRow }
+                    if model.hasWatchCondition { pretendWatchRow }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(result.rows) { row in
@@ -62,6 +64,39 @@ struct DryRunPanel: View {
         }
     }
 
+    /// Lets a Mac is rule be tried in each state. Each change re-runs the dry run.
+    private var pretendMacRow: some View {
+        HStack {
+            Text("Pretend the Mac is").font(.caption)
+            ForEach(PretendMac.allCases, id: \.self) { mac in
+                Button(mac.rawValue.capitalized) { model.pretendMac = mac; model.runDryRun() }
+                    .buttonStyle(.glass).tint(model.pretendMac == mac ? Color.orange : nil)
+                    .accessibilityAddTraits(model.pretendMac == mac ? .isSelected : [])
+            }
+            if model.pretendMac != nil {
+                Button("Use real") { model.pretendMac = nil; model.runDryRun() }.buttonStyle(.glass)
+            }
+        }
+    }
+
+    private var pretendWatchRow: some View {
+        HStack {
+            Text("Pretend the watch is").font(.caption)
+            ForEach([true, false], id: \.self) { connected in
+                Button(connected ? "Connected" : "Away") { model.pretendWatch = connected; model.runDryRun() }
+                    .buttonStyle(.glass).tint(model.pretendWatch == connected ? Color.orange : nil)
+                    .accessibilityAddTraits(model.pretendWatch == connected ? .isSelected : [])
+            }
+            if model.pretendWatch != nil {
+                Button("Use real") { model.pretendWatch = nil; model.runDryRun() }.buttonStyle(.glass)
+            }
+        }
+    }
+
+    private var unknownPresence: Bool {
+        (model.hasMacCondition && model.pretendMac == nil) || (model.hasWatchCondition && model.pretendWatch == nil)
+    }
+
     private func outcome(_ row: DryRunRow) -> String {
         if let state = row.movesTo { return ["Moves to state “\(state)”", row.note].compactMap { $0 }.joined(separator: " · ") }
         return row.actions.isEmpty ? "No change" : row.actions.joined(separator: ", ")
@@ -73,5 +108,6 @@ struct DryRunPanel: View {
             : "Tried on made-up requests at each risk level. Nothing is done.")
             + " Repeated, Command contains and Answered before need history, so they show as not matched here."
             + (model.pretendDate == nil ? "" : " Times are set to the pretend date.")
+            + (unknownPresence ? " Mac and watch state are unknown here, so those conditions show as not matched until you pretend a value." : "")
     }
 }

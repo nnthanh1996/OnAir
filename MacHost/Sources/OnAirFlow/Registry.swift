@@ -10,6 +10,8 @@ public enum KindID {
     public static let state = "state.named"
     public static let any = "state.any"
     public static let time = "cond.time"
+    public static let mac = "cond.mac"
+    public static let watch = "cond.watch"
 }
 
 public struct ParamSpec: Sendable, Equatable {

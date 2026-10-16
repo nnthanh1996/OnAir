@@ -104,6 +104,14 @@ final class Host {
         // through the router only once that exists.
         feed.flowRunner = flowRunner
         flowRunner.counter = repeatCounter
+        let macReader = MacPresenceReader()
+        flowRunner.presence = { [weak self] in
+            guard let self else { return FlowPresence() }
+            let watch = self.router.map { router in
+                FlowPresence.watchOnline(devices: self.registry.devices, isConnected: router.isConnected)
+            }
+            return FlowPresence(mac: macReader.read(), watchConnected: watch)
+        }
         flowRunner.history = HostFlowHistory(counter: repeatCounter, memory: answerMemory)
         stateBehaviors.wire(timers: flowTimers)
         let gate = ApprovalFlowGate(runner: flowRunner)

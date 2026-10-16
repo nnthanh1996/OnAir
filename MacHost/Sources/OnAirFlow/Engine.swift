@@ -18,12 +18,18 @@ public struct FlowEvent: Sendable, Equatable {
     /// The command line of a terminal approval; read only by the command condition.
     public var command: String?
     public var date: Date
+    /// What the Mac was doing when the event arrived. Nil = not read (the Mac is block takes No).
+    public var mac: MacPresence?
+    /// Whether a paired watch was online. Nil = not read (the Watch is block takes No).
+    public var watchConnected: Bool?
 
     public init(scope: Flow.Scope, source: String, app: String? = nil, bundleID: String? = nil,
                 sender: String? = nil, urgency: String? = nil, risk: String? = nil,
-                text: String = "", command: String? = nil, date: Date = Date()) {
+                text: String = "", command: String? = nil, date: Date = Date(),
+                mac: MacPresence? = nil, watchConnected: Bool? = nil) {
         self.scope = scope; self.source = source; self.app = app; self.bundleID = bundleID
         self.sender = sender; self.urgency = urgency; self.risk = risk; self.text = text; self.command = command; self.date = date
+        self.mac = mac; self.watchConnected = watchConnected
     }
 }
 
@@ -160,6 +166,10 @@ public struct Engine: Sendable {
             return have <= limit
         case "cond.time":
             return TimeWindow(node)?.matches(event.date, calendar: calendar) ?? false
+        case KindID.mac:
+            return MacCondition(node)?.matches(event.mac) ?? false
+        case KindID.watch:
+            return WatchCondition(node)?.matches(event.watchConnected) ?? false
         case "cond.keyword":
             guard let words = node.list("words") else { return false }
             let text = event.text.lowercased()

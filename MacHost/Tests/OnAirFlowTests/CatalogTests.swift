@@ -8,7 +8,7 @@ struct CatalogTests {
         #expect(ids == [
             "trigger.notification", "trigger.approval",
             "cond.app", "cond.source", "cond.sender", "cond.urgency", "cond.risk", "cond.time", "cond.keyword",
-            "cond.repeated", "cond.command", "cond.answered",
+            "cond.repeated", "cond.command", "cond.answered", "cond.mac", "cond.watch",
             "state.named", "state.any",
             "action.setUrgency", "action.pin", "action.mute",
             "action.autoAllow", "action.autoDeny", "action.askOnWatch",

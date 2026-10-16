@@ -15,6 +15,10 @@ struct NodeFieldsForm: View {
         VStack(alignment: .leading, spacing: 12) {
             if kind.id == KindID.time {
                 TimeWindowForm(model: model, node: node)
+            } else if kind.id == KindID.mac {
+                MacStateForm(model: model, node: node)
+            } else if kind.id == KindID.watch {
+                WatchStateForm(model: model, node: node)
             } else {
                 ForEach(Inspector.fields(for: kind), id: \.name) { fieldRow(node, $0, kind) }
             }

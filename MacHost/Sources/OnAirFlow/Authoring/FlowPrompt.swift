@@ -41,6 +41,11 @@ public enum FlowPrompt {
         not included), or leave both out for all day. days is optional; leave it out for every day. A \
         window that runs past midnight belongs to the day it starts on.
 
+        Mac is checks whether the Mac is locked, idle or active. idle means no keyboard or mouse input \
+        for at least minutes (1-120, default 5); active means input within the last minutes; a locked \
+        Mac is neither idle nor active. Watch is checks whether a paired watch is online right now. If \
+        OnAir could not tell, both take the no output.
+
         How to answer:
         - Give the rule a short name.
         - Give each block a short unique key such as a, b, c. Never use the key "\(FlowSpec.startKey)" for a block.

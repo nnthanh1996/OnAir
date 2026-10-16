@@ -144,4 +144,44 @@ struct DryRunTests {
         // Without a pretend date nothing changes: the same call twice gives the same result.
         #expect(DryRun.run(flow, samples: [mail()]) == DryRun.run(flow, samples: [mail()]))
     }
+
+    private func lockedMutesMail() -> Flow {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification")
+        let c = b.add("cond.mac", ["state": .choice("locked")])
+        let m = b.add("action.mute")
+        b.link(t, to: c); b.link(c, "yes", to: m)
+        return b.flow(scope: .feed, name: "Locked mutes")
+    }
+
+    @Test func nothingPretendedTakesNoAndPretendingLockedFlipsIt() {
+        let flow = lockedMutesMail()
+        #expect(DryRun.run(flow, samples: [mail()]).rows[0].matched == false)
+        #expect(DryRun.run(flow, samples: [mail()], pretendMac: .locked).rows[0].matched)
+        #expect(DryRun.run(flow, samples: [mail()], pretendMac: .idle).rows[0].matched == false)
+    }
+
+    @Test func pretendIdleIsIdleAtEveryMinutesSetting() {
+        for minutes in [1, 5, 120] {
+            var b = FlowBuilder()
+            let t = b.add("trigger.notification")
+            let c = b.add("cond.mac", ["state": .choice("idle"), "minutes": .int(minutes)])
+            let m = b.add("action.mute")
+            b.link(t, to: c); b.link(c, "yes", to: m)
+            #expect(DryRun.run(b.flow(scope: .feed), samples: [mail()], pretendMac: .idle).rows[0].matched, "\(minutes)")
+            #expect(!DryRun.run(b.flow(scope: .feed), samples: [mail()], pretendMac: .active).rows[0].matched, "\(minutes)")
+        }
+    }
+
+    @Test func pretendWatchDrivesTheWatchCondition() {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification")
+        let c = b.add("cond.watch", ["state": .choice("away")])
+        let m = b.add("action.mute")
+        b.link(t, to: c); b.link(c, "yes", to: m)
+        let flow = b.flow(scope: .feed)
+        #expect(!DryRun.run(flow, samples: [mail()]).rows[0].matched)               // unknown is not away
+        #expect(DryRun.run(flow, samples: [mail()], pretendWatch: false).rows[0].matched)
+        #expect(!DryRun.run(flow, samples: [mail()], pretendWatch: true).rows[0].matched)
+    }
 }
