@@ -25,6 +25,9 @@ public final class FlowRunner {
     public var counter: RepeatCounter?
     /// Called when an item enters a state (from `decide` or `advance`), so timers can watch it.
     public var onEntered: ((Decision, String, FlowEvent) -> Void)?
+    /// Reads what the Mac and the watch are doing, once per decision. Unset = unknown, so the
+    /// Mac is / Watch is conditions take No.
+    public var presence: (@MainActor () -> FlowPresence)?
     private static let log = Logger(subsystem: "com.alannguyen.onair", category: "flows")
 
     public init(store: FlowStore, states: FlowStateStore, engine: Engine = Engine()) {
@@ -33,8 +36,20 @@ public final class FlowRunner {
         self.engine = engine
     }
 
+    /// A copy of `event` with the presence fields filled in for the engine. The original is what
+    /// timers and the repeat counter see, so the fields are never stored.
+    private func informed(_ event: FlowEvent) -> FlowEvent {
+        guard let presence else { return event }
+        let now = presence()
+        var copy = event
+        if copy.mac == nil { copy.mac = now.mac }
+        if copy.watchConnected == nil { copy.watchConnected = now.watchConnected }
+        return copy
+    }
+
     public func decide(_ event: FlowEvent, itemID: String) -> Decision? {
         defer { counter?.record(event) }
+        let informedEvent = informed(event)
         for flow in store.enabled(event.scope) {
             guard FlowValidator.validate(flow).isValid else {
                 Self.log.error("skipping invalid flow \(flow.id.uuidString, privacy: .public)")
@@ -42,7 +57,7 @@ public final class FlowRunner {
             }
             let entry = states.entry(for: itemID)
             let resting = entry?.flow == flow.id ? entry?.node : nil
-            let outcome = engine.run(flow, event: event, state: resting, history: history)
+            let outcome = engine.run(flow, event: informedEvent, state: resting, history: history)
             guard outcome.matched else { continue }
             if let node = outcome.newState {
                 states.set(flow: flow.id, node: node, for: itemID)
@@ -66,7 +81,8 @@ public final class FlowRunner {
             states.clear(itemID) // the flow is gone, off or broken: nothing left to wait for
             return nil
         }
-        let outcome = engine.advance(flow, state: entry.node, elapsed: elapsed, event: event, history: history)
+        let informedEvent = informed(event)
+        let outcome = engine.advance(flow, state: entry.node, elapsed: elapsed, event: informedEvent, history: history)
         states.clear(itemID)
         guard outcome.matched else { return nil }
         let decision = Decision(flow: flow, outcome: outcome)
