@@ -429,4 +429,34 @@ struct FlowEditorModelTests {
         #expect(!m.isDirty)
         #expect(m.flow.node(c)?.params == ["days": .list(["sat", "sun"])])   // the rule itself is unchanged
     }
+
+    @Test func pretendingMacAndWatchIsNotAnEditAndReRunsTheDryRun() throws {
+        var b = FlowBuilder()
+        let t = b.add("trigger.notification")
+        let c = b.add("cond.mac", ["state": .choice("locked")])
+        let w = b.add("cond.watch", ["state": .choice("away")])
+        let a = b.add("action.mute")
+        b.link(t, to: c); b.link(c, "yes", to: w); b.link(w, "yes", to: a)
+        let sample = DryRunSample(id: "x", label: "Mail · Hi",
+                                  event: FlowEvent(scope: .feed, source: "macApp", app: "Mail", text: "Hi"))
+        let (m, _, url) = make(b.flow(scope: .feed, name: "Away and locked"), samples: [sample]); defer { removeFlowTestDir(url) }
+        #expect(m.hasMacCondition)
+        #expect(m.hasWatchCondition)
+        m.runDryRun()
+        #expect(m.dryRun?.rows[0].matched == false)      // nothing pretended: unknown takes No
+        m.pretendMac = .locked; m.pretendWatch = false
+        m.runDryRun()
+        #expect(m.dryRun?.rows[0].matched == true)
+        m.pretendMac = nil
+        m.runDryRun()
+        #expect(m.dryRun?.rows[0].matched == false)
+        #expect(!m.isDirty)
+        #expect(m.flow.node(c)?.params == ["state": .choice("locked")])   // the rule itself is unchanged
+    }
+
+    @Test func flowsWithoutThePresenceConditionsHideTheirPretendRows() {
+        let (m, _, url) = make(); defer { removeFlowTestDir(url) }
+        #expect(!m.hasMacCondition)
+        #expect(!m.hasWatchCondition)
+    }
 }

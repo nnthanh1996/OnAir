@@ -42,6 +42,9 @@ public final class FlowEditorModel {
     /// Dry runs treat every event as having happened at this time. Nil = the events' own times.
     /// Not part of the rule: setting it is not an edit.
     public var pretendDate: Date?
+    /// Not part of the rule: setting either is not an edit. Nil = the dry run leaves that state unknown.
+    public var pretendMac: PretendMac?
+    public var pretendWatch: Bool?
 
     @ObservationIgnored private let store: FlowStore
     @ObservationIgnored private let feedSamples: () -> [DryRunSample]
@@ -100,6 +103,8 @@ public final class FlowEditorModel {
     }
 
     public var hasTimeWindow: Bool { flow.nodes.contains { $0.kind == KindID.time } }
+    public var hasMacCondition: Bool { flow.nodes.contains { $0.kind == KindID.mac } }
+    public var hasWatchCondition: Bool { flow.nodes.contains { $0.kind == KindID.watch } }
 
     /// Switches one weekday on or off for a Time window. Days are stored in week order; with none
     /// left the setting is removed (an empty list would be invalid).
@@ -238,7 +243,7 @@ public final class FlowEditorModel {
             ? feedSamples()
             : DryRunSample.approvalWhatIfs(app: app.isEmpty ? nil : app, catalog: draft.catalog)
         let result = DryRun.run(draft.flow, samples: samples, catalog: draft.catalog,
-                               pretendNow: pretendDate)
+                               pretendNow: pretendDate, pretendMac: pretendMac, pretendWatch: pretendWatch)
         dryRun = result
         selectedSample = result.rows.first { $0.matched }?.id ?? result.rows.first?.id
     }
