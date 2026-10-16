@@ -5,8 +5,8 @@ extension Catalog {
     static let riskLevels = ["low", "medium", "high"]
     static let sources = ["macApp", "terminal", "claudeCode", "otherAgent"]
     static let behaviors = ["none", "hold", "mute", "remember", "remindLater", "escalate"]
-    /// Conditions added in round 1; the link picker marks them NEW.
-    public static let newKindIDs: Set<String> = ["cond.repeated", "cond.command", "cond.answered"]
+    /// Conditions added in rounds 1 and 3; the link picker marks them NEW.
+    public static let newKindIDs: Set<String> = ["cond.repeated", "cond.command", "cond.answered", "cond.mac", "cond.watch"]
     private static let yesNo = ["yes", "no"]
     private static let both: Set<Flow.Scope> = [.feed, .approval]
 
@@ -43,6 +43,13 @@ extension Catalog {
         NodeKind(id: "cond.answered", title: "Answered before", category: .condition, scopes: [.approval],
                  params: [ParamSpec("within", .duration, seconds: 60...7_200),
                           ParamSpec("answer", .choice, choices: ["allow", "deny", "any"])], ports: yesNo),
+        NodeKind(id: "cond.mac", title: "Mac is", category: .condition, scopes: both,
+                 params: [ParamSpec("state", .choice, choices: MacCondition.State.allCases.map(\.rawValue)),
+                          ParamSpec("minutes", .int, required: false, range: MacCondition.minutesRange)],
+                 ports: yesNo),
+        NodeKind(id: "cond.watch", title: "Watch is", category: .condition, scopes: both,
+                 params: [ParamSpec("state", .choice, choices: WatchCondition.State.allCases.map(\.rawValue))],
+                 ports: yesNo),
 
         NodeKind(id: KindID.state, title: "State", category: .state, scopes: both,
                  params: [ParamSpec("name", .string), ParamSpec("after", .duration, required: false, seconds: 60...86_400),
