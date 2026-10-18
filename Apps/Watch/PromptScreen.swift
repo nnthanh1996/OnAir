@@ -177,13 +177,13 @@ private struct NextRequestPeek: View {
             .padding(.top, 9)
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity)
-            .glassEffect(.clear.tint(.white.opacity(0.35)), in: shape)
+            .glassEffect(.clear.tint(style.sky.cardTint), in: shape)
         }
         .buttonStyle(.plain)
         .background(alignment: .top) {
             if more {
                 shape.fill(.clear)
-                    .glassEffect(.clear.tint(.white.opacity(0.2)), in: shape)
+                    .glassEffect(.clear.tint(style.sky.cardTint.opacity(0.6)), in: shape)
                     .padding(.horizontal, 12)
                     .offset(y: -5)
                     .opacity(0.7)
