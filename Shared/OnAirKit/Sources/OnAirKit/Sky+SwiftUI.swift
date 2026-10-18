@@ -34,6 +34,12 @@ extension Sky {
     public var glassTint: Color {
         darkText ? .white.opacity(0.42) : top.darkened(0.35).color.opacity(0.42)
     }
+
+    /// Glass for a card that holds text: the same tint, stronger than a pane's, so the ink
+    /// reads even on a pale horizon (white glass under white ink disappears there).
+    public var cardTint: Color {
+        darkText ? .white.opacity(0.6) : top.darkened(0.35).color.opacity(0.6)
+    }
 }
 
 // MARK: - Backdrop
