@@ -83,15 +83,44 @@ public struct NotificationReader: Sendable {
         }
     }
 
+    /// The owner-only folder that holds each snapshot (`<tempRoot>/onair-notif-snapshots/<uuid>`).
+    /// Only OnAir writes here, so whatever is left in it after a crash is safe to sweep.
+    var snapshotRoot: URL { tempRoot.appending(path: "onair-notif-snapshots") }
+
+    /// How old a leftover snapshot must be before `sweepStaleSnapshots` removes it. Generous,
+    /// because another reader may be copying a large database right now and the folder's date
+    /// doesn't move while one big file is copied.
+    public static let staleSnapshotAge: TimeInterval = 10 * 60
+
+    /// Removes snapshot copies left behind by a crash or kill mid-read (normally each read removes
+    /// its own). Only touches `snapshotRoot`; never the real database. Returns how many were removed.
+    @discardableResult
+    public func sweepStaleSnapshots(now: Date = .now) -> Int {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: snapshotRoot, includingPropertiesForKeys: [.contentModificationDateKey])
+        else { return 0 }
+        var removed = 0
+        for entry in entries {
+            let date = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            guard let date, now.timeIntervalSince(date) > Self.staleSnapshotAge else { continue }
+            if (try? fm.removeItem(at: entry)) != nil { removed += 1 }
+        }
+        return removed
+    }
+
     /// Copies `db` (plus WAL/SHM) to a private temp folder, opens the copy read-only and hands
     /// the handle to `body`. The copy is removed afterwards.
     private func withSnapshot<T>(_ body: (OpaquePointer?) throws(Failure) -> T) throws(Failure) -> T {
         let source = directory.appending(path: "db")
         guard FileManager.default.isReadableFile(atPath: source.path) else { throw .noAccess }
 
-        let work = tempRoot.appending(path: UUID().uuidString)
+        let root = snapshotRoot
+        let work = root.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: work) }
         do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             for name in ["db", "db-wal", "db-shm"] {

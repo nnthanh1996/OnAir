@@ -63,7 +63,7 @@ private struct PairRequest: View {
 
     var body: some View {
         PairRequestView(deviceName: pairing.awaitingApproval ?? "Apple Watch",
-                        role: pairing.awaitingRole ?? .watch,
+                        role: pairing.awaitingRole ?? .legacyDefault,
                         deadline: pairing.approvalExpiresAt,
                         decide: pairing.decide)
     }

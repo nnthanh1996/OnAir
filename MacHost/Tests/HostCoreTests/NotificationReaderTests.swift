@@ -87,17 +87,48 @@ struct NotificationReaderTests {
     @Test func tempFolderIsRemovedOnSuccessAndOnFailure() throws {
         let ok = try NotificationDB.make(in: dir(), rows: [("a", "t", "b", now.timeIntervalSinceReferenceDate, nil)])
         let root = dir()
-        _ = try NotificationReader(directory: ok, tempRoot: root).read(after: 0, now: now)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        let okReader = NotificationReader(directory: ok, tempRoot: root)
+        _ = try okReader.read(after: 0, now: now)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["onair-notif-snapshots"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: okReader.snapshotRoot.path).isEmpty)
 
         let bad = dir(); try FileManager.default.createDirectory(at: bad, withIntermediateDirectories: true)
         var h: OpaquePointer?; sqlite3_open(bad.appending(path: "db").path, &h)
         sqlite3_exec(h, "CREATE TABLE other (x INTEGER)", nil, nil, nil); sqlite3_close(h)
-        let root2 = dir()
+        let badReader = NotificationReader(directory: bad, tempRoot: dir())
         #expect(throws: NotificationReader.Failure.schemaChanged) {
-            try NotificationReader(directory: bad, tempRoot: root2).read(after: 0, now: now)
+            try badReader.read(after: 0, now: now)
         }
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root2.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: badReader.snapshotRoot.path).isEmpty)
+    }
+
+    @Test func snapshotFolderIsOwnerOnlyEvenIfItAlreadyExisted() throws {
+        let d = try NotificationDB.make(in: dir(), rows: [("a", "t", "b", now.timeIntervalSinceReferenceDate, nil)])
+        let r = NotificationReader(directory: d, tempRoot: dir())
+        try FileManager.default.createDirectory(at: r.snapshotRoot, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o755])
+        _ = try r.read(after: 0, now: now)
+        let mode = try FileManager.default.attributesOfItem(atPath: r.snapshotRoot.path)[.posixPermissions] as? Int
+        #expect(mode == 0o700)
+    }
+
+    @Test func sweepRemovesOnlyStaleSnapshotsLeftByACrash() throws {
+        let fm = FileManager.default
+        let r = NotificationReader(directory: URL(filePath: "/nonexistent"), tempRoot: dir())
+        #expect(r.sweepStaleSnapshots() == 0) // no folder yet: nothing to do, nothing created
+        #expect(!fm.fileExists(atPath: r.snapshotRoot.path))
+
+        let stale = r.snapshotRoot.appending(path: UUID().uuidString)
+        let fresh = r.snapshotRoot.appending(path: UUID().uuidString)
+        for folder in [stale, fresh] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try Data("copy".utf8).write(to: folder.appending(path: "db"))
+        }
+        try fm.setAttributes([.modificationDate: Date.now.addingTimeInterval(-NotificationReader.staleSnapshotAge - 60)],
+                             ofItemAtPath: stale.path)
+        #expect(r.sweepStaleSnapshots() == 1)
+        #expect(!fm.fileExists(atPath: stale.path))
+        #expect(fm.fileExists(atPath: fresh.appending(path: "db").path))
     }
 
     @Test func originalDatabaseIsNotModified() throws {

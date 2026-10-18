@@ -64,10 +64,7 @@ final class WatchModel {
     /// This watch's state for the iPhone app.
     var snapshot: WatchSnapshot {
         let pairedMac = mac.map { mac in
-            WatchSnapshot.PairedMac(
-                name: mac.hosts.first.map { $0.hasSuffix(".local") ? String($0.dropLast(6)) : $0 } ?? "Mac",
-                fingerprint: (try? mac.key().keyId.prefix(8)).map(String.init) ?? "?"
-            )
+            WatchSnapshot.PairedMac(name: mac.displayName, fingerprint: mac.fingerprint ?? "?")
         }
         let connection: WatchSnapshot.Connection = switch status {
         case .unpaired: .unpaired
@@ -86,11 +83,7 @@ final class WatchModel {
     init() {
         let session = MacSession(role: .watch, deviceName: { WKInterfaceDevice.current().name })
         self.session = session
-        voice = VoiceTurn(
-            send: { try await session.send($0) },
-            isPaired: { session.mac != nil },
-            waitUntilConnected: { await session.waitUntilConnected(timeout: $0) }
-        )
+        voice = VoiceTurn(session: session)
         session.onStatusChange = { [weak self] in self?.sessionChanged() }
         session.onSessionStart = { [weak self] in
             // The Mac is the source of truth: drop what we had (some may have closed while we
@@ -143,6 +136,10 @@ final class WatchModel {
         case .prompt(let prompt):
             guard prompt.expiresAt > .now else { return }
             if let app = prompt.app { lastApp = app }
+            // A reminder from the Mac (remind later, escalate) raises `repeatNo`: alert again even
+            // though this prompt is already shown. A plain resend on sync keeps it the same.
+            let known = prompts.first(where: { $0.id == prompt.id })
+            let realerted = (prompt.repeatNo ?? 0) > (known?.repeatNo ?? 0)
             if let index = prompts.firstIndex(where: { $0.id == prompt.id }) {
                 prompts[index] = prompt
             } else if prompt.id == frontPrompt {
@@ -151,7 +148,7 @@ final class WatchModel {
             } else {
                 prompts.append(prompt)
             }
-            if notified.insert(prompt.id).inserted {
+            if notified.insert(prompt.id).inserted || realerted {
                 WKInterfaceDevice.current().play(.notification)
             }
         case .promptClosed(let id, _):

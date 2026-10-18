@@ -97,10 +97,8 @@ private struct AppRowIcon: View {
 private struct SmartRankingSection: View {
     let host: Host
     @State private var confirmReset = false
-    // Asked once: a fresh instance only reads the system's availability.
-    private let modelAvailable = FoundationModelsRanking().isAvailable
-
     var body: some View {
+        let modelAvailable = host.feed.isModelAvailable
         @Bindable var settings = host.feedSettings
         let learner = host.learner
         Section {

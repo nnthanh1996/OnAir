@@ -40,9 +40,31 @@ public struct PairingInfo: Codable, Sendable, Equatable {
         self = info
     }
 
-    public func macKey() throws -> P256.Signing.PublicKey {
-        try P256.Signing.PublicKey(x963Representation: macPublicKey)
+    /// `text` (scanned or pasted) as a pairing link, ignoring surrounding whitespace and
+    /// newlines; nil if it isn't one. Doesn't check expiry: see `isExpired(at:)`.
+    public init?(link text: String) {
+        guard let url = Self.url(fromLink: text) else { return nil }
+        self.init(url: url)
     }
+
+    /// `text` trimmed of surrounding whitespace and newlines, as a URL (not yet checked to be a
+    /// pairing link).
+    public static func url(fromLink text: String) -> URL? {
+        URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Whether the code has run out at `now`; the Mac no longer accepts it.
+    public func isExpired(at now: Date = .now) -> Bool { expiresAt <= now }
+
+    public func macKey() throws -> P256.Signing.PublicKey {
+        try P256.Signing.PublicKey(macPublicKey: macPublicKey)
+    }
+
+    /// The Mac's key `fingerprint`; nil if the key doesn't decode.
+    public var fingerprint: String? { (try? macKey())?.fingerprint }
+
+    /// Shown when scanned or pasted text isn't a pairing link.
+    public static let notACodeMessage = "That isn't a OnAir pairing code. Use the QR code from Pair a device… on your Mac."
 }
 
 extension Data {
